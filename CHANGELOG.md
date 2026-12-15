@@ -3,6 +3,10 @@
 Release notes for wgdash. The dashboard shows a new version's section before you update, and the
 running version's section afterward.
 
+## v0.1.15
+
+- IPv6 link-local packets a device sends over the tunnel by itself (from `fe80::` addresses, for example router discovery) show in gray as harmless on the Activity tab, instead of as red refusals. They no longer count in the 24-hour summary, and searching for the peer no longer suggests adding a subnet for them.
+
 ## v0.1.14
 
 - The Activity tab uses the plain gray panel: it is the only panel on the page, so it has no neighbour to stand apart from.

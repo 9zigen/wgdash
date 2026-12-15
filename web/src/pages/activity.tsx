@@ -69,6 +69,15 @@ const sum = (evs: ConnEvent[]) => evs.reduce((n, e) => n + attempts(e), 0)
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`
 const hostOf = (endpoint?: string) => (endpoint ?? "").replace(/:\d+$/, "").replace(/^\[|\]$/g, "")
 
+/**
+ * A packet from a link-local or multicast IPv6 address is the device's own housekeeping (router and
+ * neighbour discovery) sent over the tunnel. WireGuard drops it as coming from an address the peer
+ * may not use, but no allowed address could or should let it through, so it is not a problem.
+ */
+const LOCAL_SOURCE = /^(fe[89ab][0-9a-f]|ff[0-9a-f]{2}):/i
+const isHarmless = (e: ConnEvent) =>
+  e.kind === "rejected" && e.reason === "bad-source" && LOCAL_SOURCE.test(e.from ?? "")
+
 const clock = (ts: number) =>
   new Date(ts * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" })
 
@@ -105,6 +114,7 @@ function detail(e: ConnEvent): string {
     case "roamed":
       return e.from ? `Was ${e.from}` : ""
     case "rejected":
+      if (isHarmless(e)) return `Sent from ${e.from}: IPv6 housekeeping the device sends by itself. Harmless.`
       if (e.reason === "bad-source" && e.from) return `Sent from ${e.from}, which is not its address`
       return e.reason ? REFUSAL[e.reason] : "Refused by WireGuard"
     default:
@@ -265,7 +275,7 @@ function LimitRow({ log }: { log: ConnLog }) {
 function Digest({ log, onFilter }: { log: ConnLog; onFilter: (f: Filter) => void }) {
   const since = Date.now() / 1000 - DAY
   const recent = log.events.filter((e) => e.at >= since)
-  const refused = recent.filter((e) => e.kind === "rejected")
+  const refused = recent.filter((e) => e.kind === "rejected" && !isHarmless(e))
   const sources = new Set(refused.map((e) => e.peer_id ?? hostOf(e.endpoint))).size
   const moved = recent.filter((e) => e.kind === "roamed").length
   const connects = recent.filter((e) => e.kind === "connected").length
@@ -323,7 +333,9 @@ function PeerSummary({
   const seen = seenText(peer, status)
   const on = st.tone === "on"
   const since = Date.now() / 1000 - DAY
-  const refused = log.events.filter((e) => e.kind === "rejected" && e.at >= since)
+  const recent = log.events.filter((e) => e.kind === "rejected" && e.at >= since)
+  const harmless = sum(recent.filter((e) => e.peer_id === peer.id && isHarmless(e)))
+  const refused = recent.filter((e) => !isHarmless(e))
   const own = refused.filter((e) => e.peer_id === peer.id)
   const unknown = sum(refused.filter((e) => !e.peer_id && e.network_id === peer.network_id))
   const lead = on ? "Connected now" : "Not connected"
@@ -360,6 +372,8 @@ function PeerSummary({
     text =
       "Not connected, and no refused handshakes in the last 24 hours: the device is probably not reaching the server at all (wrong endpoint, port blocked, or offline)."
   }
+  if (harmless)
+    text += ` WireGuard also dropped ${plural(harmless, "IPv6 link-local packet")} from it, which the device sends by itself. They are harmless; to stop them, turn off IPv6 on its WireGuard interface.`
 
   return (
     <div role="status" className="flex flex-wrap items-start gap-x-4 gap-y-2 rounded-xl bg-raised p-3 text-sm">
@@ -388,7 +402,11 @@ function PeerSummary({
 
 function EventRow({ item, state, onSearch }: { item: Item; state: AppState; onSearch: (text: string) => void }) {
   const { e, start } = item
-  const k = start ? { ...KIND.disconnected, label: `Online ${span(e.at - start.at)}` } : KIND[e.kind]
+  const k = start
+    ? { ...KIND.disconnected, label: `Online ${span(e.at - start.at)}` }
+    : isHarmless(e)
+      ? { ...KIND.disconnected, label: "Dropped" }
+      : KIND[e.kind]
   const peer = e.peer_id ? state.peers.find((p) => p.id === e.peer_id) : undefined
   const network = state.networks.length > 1 ? state.networks.find((n) => n.id === e.network_id) : undefined
   const n = attempts(e)
@@ -436,7 +454,7 @@ function EventRow({ item, state, onSearch }: { item: Item; state: AppState; onSe
           )}
           {n > 1 && (
             <span className="rounded-md bg-chip px-1.5 text-xs font-medium text-foreground tabular-nums">
-              {n.toLocaleString()} attempts
+              {n.toLocaleString()} {isHarmless(e) ? "packets" : "attempts"}
             </span>
           )}
         </span>
@@ -507,7 +525,7 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
   const visible = items.slice(0, shown)
   const refusedRows = count("refused")
   const movedRows = count("moved").length
-  const refusedRecently = refusedRows.some((e) => e.at >= Date.now() / 1000 - DAY)
+  const refusedRecently = refusedRows.some((e) => e.at >= Date.now() / 1000 - DAY && !isHarmless(e))
   const named = q ? state.peers.filter((p) => p.name.toLowerCase().includes(q)) : []
   const filtered = filter !== "all" || q !== ""
   const setView = (f: Filter, text = query, keepBack = false) => {
