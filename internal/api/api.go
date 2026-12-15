@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/9zigen/wireguard-vps/internal/connlog"
 	"github.com/9zigen/wireguard-vps/internal/render"
 	"github.com/9zigen/wireguard-vps/internal/store"
 	"github.com/9zigen/wireguard-vps/internal/system"
@@ -54,6 +55,7 @@ type Server struct {
 	TLSMode        string         // "", "self" or "auto": built-in HTTPS on the non-loopback listeners
 	Port           int            // dashboard port, shown in the UI for VPN access
 	SignInLogPath  string         // where the sign-in history is kept ("" = memory only)
+	ConnLog        *connlog.Log   // WireGuard connection log (nil = not kept)
 	AfterApply     func()         // called after each apply (listeners follow the settings)
 	signins        []SignIn
 	challenges     map[string]challenge
@@ -594,6 +596,7 @@ func (s *Server) Handler() http.Handler {
 	}))
 
 	s.securityRoutes(mux)
+	s.connlogRoutes(mux)
 
 	// backup and restore: both need the password again, the file holds every private key
 	mux.HandleFunc("POST /api/backup", s.auth(func(w http.ResponseWriter, r *http.Request) {

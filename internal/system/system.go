@@ -27,6 +27,7 @@ type System struct {
 	DashPublicBind bool
 	DashTLS        bool
 	mu             sync.Mutex
+	refusalsOn     bool // WireGuard's kernel messages about refused handshakes were turned on
 }
 
 func New(runDir string, dryRun bool) *System { return &System{RunDir: runDir, DryRun: dryRun} }
@@ -324,6 +325,13 @@ func (s *System) Apply(st *store.State) []string {
 	if st.Settings.Host.Harden {
 		errs = append(errs, harden()...)
 	}
+	// the wireguard module is loaded once an interface exists
+	if st.Settings.LogRefused && len(st.Networks) > 0 {
+		add(s.SetRefusalLogging(true))
+		s.refusalsOn = true
+	} else if s.refusalsOn {
+		s.stopRefusals()
+	}
 	return errs
 }
 
@@ -337,6 +345,7 @@ func (s *System) Teardown() {
 	}
 	s.flushOurs()
 	_ = runv([]string{"nft", "delete", "table", "inet", "wgdash"})
+	s.StopRefusalLogging()
 }
 
 // ----------------------------------------------------------------------- status
@@ -349,15 +358,21 @@ type PeerStatus struct {
 	TX        int64  `json:"tx"`
 }
 
-// Status returns public key -> live stats from `wg show all dump`.
+// Status returns public key -> live stats from `wg show all dump` (empty if that fails).
 func (s *System) Status() map[string]PeerStatus {
+	res, _ := s.Dump()
+	return res
+}
+
+// Dump is Status with the error, for callers that must tell "no peers" from "could not read".
+func (s *System) Dump() (map[string]PeerStatus, error) {
 	res := map[string]PeerStatus{}
 	if s.DryRun {
-		return res
+		return res, nil
 	}
 	out, err := run("", "wg", "show", "all", "dump")
 	if err != nil {
-		return res
+		return res, err
 	}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Split(line, "\t")
@@ -373,5 +388,5 @@ func (s *System) Status() map[string]PeerStatus {
 		}
 		res[f[1]] = PeerStatus{Iface: f[0], Endpoint: ep, Handshake: hs, RX: rx, TX: tx}
 	}
-	return res
+	return res, nil
 }

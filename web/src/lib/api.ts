@@ -136,6 +136,34 @@ export interface SignIn {
   count: number
 }
 
+export type ConnEventKind = "connected" | "roamed" | "disconnected" | "rejected"
+export type ConnRefusal = "unknown-key" | "bad-mac" | "bad-source" | "bad-response"
+
+/** One line of the WireGuard connection log. */
+export interface ConnEvent {
+  at: number
+  kind: ConnEventKind
+  reason?: ConnRefusal
+  iface: string
+  network_id?: string
+  peer_id?: string
+  /** the peer's name when it happened, kept after the peer is deleted */
+  peer?: string
+  endpoint?: string
+  /** the previous address for "roamed", the address the peer used for "bad-source" */
+  from?: string
+  count?: number
+}
+
+export interface ConnLog {
+  events: ConnEvent[]
+  log_refused: boolean
+  /** how many events are kept; when full, each new one overwrites the oldest */
+  limit: number
+  limit_min: number
+  limit_max: number
+}
+
 export interface PasskeyInfo {
   id: string
   name: string
@@ -196,6 +224,9 @@ export const useStatus = (enabled: boolean) =>
 
 export const useSecurity = () =>
   useQuery({ queryKey: ["security"], queryFn: () => api<Security>("GET", "/api/security") })
+
+export const useConnLog = () =>
+  useQuery({ queryKey: ["connlog"], queryFn: () => api<ConnLog>("GET", "/api/connlog"), refetchInterval: 10000 })
 
 export type HostSettings = {
   firewall: boolean

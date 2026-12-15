@@ -29,6 +29,7 @@ wgdash turns a VPS into a self-hosted WireGuard server with a web dashboard and 
 - Denies inbound traffic by default. The internet reaches only the peers you gave a public address.
 - Sets client routing per peer: full tunnel, split tunnel (AllowedIPs computed from what the peer can reach), or custom. Internet access can be switched off for a single peer.
 - Shows live handshakes, transfer and throughput in the dashboard, with QR codes and `.conf` downloads, bring-your-own public keys, key rotation, a MikroTik RouterOS export, light and dark themes, and a preview of every command and firewall rule it applies.
+- Keeps a connection log of peers connecting, changing address and going quiet, and optionally the handshakes the server refused (unknown keys, wrong server keys, scanners).
 - Protects sign-in with two-factor codes, passkeys, an allowlist of networks, built-in HTTPS and a sign-in log.
 
 | | |
@@ -295,6 +296,8 @@ Set these in `/etc/default/wgdash` and restart the service.
 
 **Peers never connect.** Check that the network's UDP port is open in your provider's firewall, and that the endpoint under **Settings** is an address clients can actually reach.
 
+**A client can't connect and you don't know why.** Turn on **Activity → Log settings → Log refused handshakes**, try again, then search for the peer on the Activity tab: the summary above the log says what it found. A refusal for an *unknown key* means the client's key isn't a peer here: re-import its config, or check you didn't delete and recreate the peer. A *wrong server key* means the client's config names a different server public key. Traffic *from an address it may not use* means the peer's allowed addresses are missing a subnet, typically a LAN behind a router. Logging refusals needs a kernel with dynamic debug (`CONFIG_DYNAMIC_DEBUG`), which standard Debian and Ubuntu kernels have.
+
 **Locked out of the dashboard.** On the VPS:
 
 - `sudo wgdash set-password` sets a new admin password.
@@ -310,6 +313,7 @@ Set these in `/etc/default/wgdash` and restart the service.
 - Public IPv4 passthrough uses a `prerouting` DNAT with `return` rules for kept ports, and a per-peer `snat` placed before the network masquerade. Routed public prefixes are never masqueraded.
 - Forwarding policy, NAT and MSS clamping live in a single nftables table, `inet wgdash`, which is replaced atomically on each apply.
 - The host firewall is an `input` chain with `policy drop` in the same table. It always accepts SSH, so a wrong port list cannot lock you out of the shell.
+- The connection log compares WireGuard's status every 10 seconds and is kept in `/var/lib/wgdash/connections.json`, 1,000 events by default (set under **Activity**); once full, the oldest are overwritten. Refused handshakes are WireGuard kernel debug messages: with the option on, wgdash turns on just those messages through dynamic debug and reads them from the journal (`journalctl -k`). Turning the option off, or stopping the service, turns them off again.
 - State lives in `/var/lib/wgdash/state.json` (mode 0600, because it holds private keys). Every change is validated against the whole state before it is written atomically. The service re-applies the state on start, so it survives reboots.
 
 ## Security notes

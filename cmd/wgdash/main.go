@@ -34,6 +34,7 @@ import (
 
 	wgdash "github.com/9zigen/wireguard-vps"
 	"github.com/9zigen/wireguard-vps/internal/api"
+	"github.com/9zigen/wireguard-vps/internal/connlog"
 	"github.com/9zigen/wireguard-vps/internal/render"
 	"github.com/9zigen/wireguard-vps/internal/store"
 	"github.com/9zigen/wireguard-vps/internal/system"
@@ -331,6 +332,7 @@ func serve(st *store.Store, sys *system.System, bind, statePath string) {
 	srv.TLSMode = os.Getenv("WGDASH_TLS")
 	srv.SignInLogPath = filepath.Join(stateDir, "signins.json")
 	srv.LoadSignIns()
+	srv.ConnLog = connlog.Open(filepath.Join(stateDir, "connections.json"), st.Snapshot().ConnLogSize())
 	proxies, err := parseTrustedProxies(os.Getenv("WGDASH_TRUSTED_PROXIES"))
 	if err != nil {
 		log.Fatal(err)
@@ -360,6 +362,7 @@ func serve(st *store.Store, sys *system.System, bind, statePath string) {
 		log.Fatal(err)
 	}
 	srv.AfterApply = func() { _ = ls.reconcile() }
+	go srv.RunConnLog(context.Background())
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
@@ -374,4 +377,6 @@ func serve(st *store.Store, sys *system.System, bind, statePath string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	ls.shutdown(ctx)
+	srv.ConnLog.Flush()
+	sys.StopRefusalLogging() // nobody reads them while wgdash is stopped
 }

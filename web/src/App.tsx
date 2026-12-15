@@ -1,6 +1,7 @@
 import * as React from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import {
+  ActivityIcon,
   CheckIcon,
   ChevronDownIcon,
   LaptopIcon,
@@ -36,6 +37,7 @@ import { PeersPage } from "@/pages/peers"
 
 // Peers and Networks load with the app; the other pages load the first time they are opened.
 const RoutingPage = React.lazy(() => import("@/pages/routing").then((m) => ({ default: m.RoutingPage })))
+const ActivityPage = React.lazy(() => import("@/pages/activity").then((m) => ({ default: m.ActivityPage })))
 const SecurityPage = React.lazy(() => import("@/pages/security").then((m) => ({ default: m.SecurityPage })))
 const HostPage = React.lazy(() => import("@/pages/host").then((m) => ({ default: m.HostPage })))
 const SettingsPage = React.lazy(() => import("@/pages/settings").then((m) => ({ default: m.SettingsPage })))
@@ -44,6 +46,7 @@ const TABS = [
   { id: "peers", label: "Peers", icon: UsersIcon },
   { id: "networks", label: "Networks", icon: NetworkIcon },
   { id: "routing", label: "Routing", icon: RouteIcon },
+  { id: "activity", label: "Activity", icon: ActivityIcon },
   { id: "security", label: "Security", icon: LockIcon },
   { id: "host", label: "Host", icon: ServerCogIcon },
   { id: "settings", label: "Settings", icon: SettingsIcon },
@@ -51,7 +54,8 @@ const TABS = [
 
 function useHashTab() {
   const read = () => {
-    const h = location.hash.slice(1)
+    // a tab may keep its own view after "?" (#activity?f=refused&q=phone)
+    const h = location.hash.slice(1).split("?")[0]
     return TABS.some((t) => t.id === h) ? h : "peers"
   }
   const [tab, setTab] = React.useState(read)
@@ -90,6 +94,16 @@ function useHashTab() {
     location.hash = t
   }
   return [tab, go] as const
+}
+
+/** Publishes the sticky header's height as --app-header, so sticky table headings sit below it. */
+function trackHeaderHeight(el: HTMLElement | null) {
+  if (!el) return
+  const ro = new ResizeObserver(() =>
+    document.documentElement.style.setProperty("--app-header", `${el.offsetHeight}px`),
+  )
+  ro.observe(el)
+  return () => ro.disconnect()
 }
 
 function ThemeMenu() {
@@ -226,7 +240,7 @@ export default function App() {
       <PeerDialogProvider state={s}>
         <div className="min-h-svh">
           <Tabs value={tab} onValueChange={setTab} className="gap-0">
-            <header className="sticky top-0 z-40 border-b bg-background/80 backdrop-blur">
+            <header ref={trackHeaderHeight} className="sticky top-0 z-40 border-b bg-background/80 backdrop-blur">
               {/* a single tab bar (no duplicate tab IDs): it wraps onto its own row below lg */}
               <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center gap-x-4 px-4">
                 <div className="flex h-14 items-center gap-2 font-semibold">
@@ -243,7 +257,7 @@ export default function App() {
                     <TabsTrigger
                       key={t.id}
                       value={t.id}
-                      className="min-w-0 flex-col gap-0.5 px-0 py-1.5 text-[11px] leading-none tracking-tight sm:flex-row sm:gap-1.5 sm:px-2 sm:py-1 sm:text-sm sm:tracking-normal lg:flex-none lg:px-3"
+                      className="min-w-0 flex-auto flex-col gap-0.5 px-0 py-1.5 text-[11px] leading-none tracking-tight sm:flex-row sm:gap-1.5 sm:px-2 sm:py-1 sm:text-sm sm:tracking-normal lg:flex-none lg:px-3"
                     >
                       <t.icon /> <span className="max-w-full truncate">{t.label}</span>
                     </TabsTrigger>
@@ -358,6 +372,11 @@ export default function App() {
               <TabsContent value="routing">
                 <React.Suspense fallback={null}>
                   <RoutingPage state={s} />
+                </React.Suspense>
+              </TabsContent>
+              <TabsContent value="activity">
+                <React.Suspense fallback={null}>
+                  <ActivityPage state={s} status={status.data} />
                 </React.Suspense>
               </TabsContent>
               <TabsContent value="security">

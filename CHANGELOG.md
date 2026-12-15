@@ -3,6 +3,14 @@
 Release notes for wgdash. The dashboard shows a new version's section before you update, and the
 running version's section afterward.
 
+## v0.1.13
+
+- A new **Activity** tab keeps a connection log: when each peer connected, moved to a new address, or went quiet, with the address it came from. It keeps 1,000 events by default, across restarts, and you can change that on the page (100 to 10,000); once it is full, each new event overwrites the oldest.
+- Optionally, the log also records handshakes the server refused, with what they usually mean: a key that is not a peer (a removed peer, or a config made for another server), a config made for a different server key or a scanner, or a peer sending from an address it may not use. Repeats from the same address are counted on one line.
+- The top of the log sums up the last 24 hours (refused handshakes, address changes, connections), with links to the matching view. The log is grouped by day, headings stay in view while you scroll, and a connection that has ended takes one line ("Online 45 min from 09:12"). Views for **Refused** and **New address** replace the old Problems view, and the filter and search are kept in the address bar, so a reload or a link opens the same view.
+- Searching for a peer shows whether it is connected right now and the likeliest reason it is not: refusals that name the peer come first (for example, traffic from an address that is not in its allowed addresses, with the subnet to add), then refused attempts from unknown clients on its network, which is usually where a device with a wrong key shows up. Clicking a peer's name, or an unknown client's address, narrows the log to it, and the log's own options sit behind a **Log settings** button.
+- On phones, each tab in the top navigation takes the width its label needs, so longer names such as "Networks" are no longer cut off.
+
 ## v0.1.12
 
 - The MikroTik export's modes are tiles that say what each one does, with the one that fits this peer marked "Suggested". The setup steps are numbered with their commands set apart, the script says when a change has updated it, and the dialog's subtitle matches the open tab.

@@ -64,9 +64,15 @@ type Settings struct {
 	AccessAllow []string `json:"access_allow"`
 	// DashboardAccess is where the dashboard listens besides WGDASH_BIND: "local" (nowhere
 	// else), "vpn" (the VPN server addresses, reachable by connected peers only) or "public".
-	DashboardAccess string       `json:"dashboard_access"`
-	Auth            AuthSettings `json:"auth"`
-	Host            HostSettings `json:"host"`
+	DashboardAccess string `json:"dashboard_access"`
+	// LogRefused turns on WireGuard's kernel messages about refused handshakes, so the
+	// connection log can show them.
+	LogRefused bool `json:"log_refused"`
+	// ConnLogLimit is how many connection log events are kept; the oldest are overwritten
+	// first. 0 means ConnLogDefault.
+	ConnLogLimit int          `json:"connlog_limit,omitempty"`
+	Auth         AuthSettings `json:"auth"`
+	Host         HostSettings `json:"host"`
 }
 
 // HostSettings protect the VPS itself (not the VPN). They are never part of a backup: what is
@@ -1211,6 +1217,37 @@ func (s *Store) UpdateHost(in HostSettings) error {
 		slices.Sort(ports)
 		in.OpenPorts = slices.Compact(ports)
 		st.Settings.Host = in
+		return nil
+	})
+}
+
+// Connection log size: the default, and the range the dashboard accepts.
+const (
+	ConnLogDefault = 1000
+	ConnLogMin     = 100
+	ConnLogMax     = 10000 // the log file is rewritten whole on each save
+)
+
+// ConnLogSize is the number of connection log events to keep.
+func (st *State) ConnLogSize() int {
+	if st.Settings.ConnLogLimit <= 0 {
+		return ConnLogDefault
+	}
+	return min(max(st.Settings.ConnLogLimit, ConnLogMin), ConnLogMax)
+}
+
+// SetConnLog changes the connection log options; a nil field stays as it is.
+func (s *Store) SetConnLog(logRefused *bool, limit *int) error {
+	if limit != nil && (*limit < ConnLogMin || *limit > ConnLogMax) {
+		return verr("keep between %d and %d events", ConnLogMin, ConnLogMax)
+	}
+	return s.mutate(func(st *State) error {
+		if logRefused != nil {
+			st.Settings.LogRefused = *logRefused
+		}
+		if limit != nil {
+			st.Settings.ConnLogLimit = *limit
+		}
 		return nil
 	})
 }
