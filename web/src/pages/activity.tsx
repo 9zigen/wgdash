@@ -520,7 +520,7 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
   const control = "h-10 sm:h-8"
 
   return (
-    <Card tone="sky" className="gap-0 pb-0">
+    <Card tone="stone" className="gap-0 pb-0">
       <CardHeader className="flex flex-row flex-wrap items-start gap-x-4 gap-y-3 pb-4">
         <div className="grid min-w-60 flex-1 gap-1.5">
           <CardTitle>Connection log</CardTitle>
@@ -668,16 +668,16 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
               <caption className="sr-only">Connection log, newest first, grouped by day</caption>
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
-                  <TableHead className="sticky top-[var(--app-header,0px)] z-10 hidden w-28 bg-tint-sky pl-6 sm:table-cell">
+                  <TableHead className="sticky top-[var(--app-header,0px)] z-10 hidden w-28 bg-tint-stone pl-6 sm:table-cell">
                     Time
                   </TableHead>
-                  <TableHead className="sticky top-[var(--app-header,0px)] z-10 w-[40%] bg-tint-sky pl-6 sm:w-48 sm:pl-2">
+                  <TableHead className="sticky top-[var(--app-header,0px)] z-10 w-[40%] bg-tint-stone pl-6 sm:w-48 sm:pl-2">
                     Peer
                   </TableHead>
-                  <TableHead className="sticky top-[var(--app-header,0px)] z-10 bg-tint-sky lg:w-[46%]">
+                  <TableHead className="sticky top-[var(--app-header,0px)] z-10 bg-tint-stone lg:w-[46%]">
                     Event
                   </TableHead>
-                  <TableHead className="sticky top-[var(--app-header,0px)] z-10 hidden bg-tint-sky pr-6 sm:table-cell sm:w-56 lg:w-auto">
+                  <TableHead className="sticky top-[var(--app-header,0px)] z-10 hidden bg-tint-stone pr-6 sm:table-cell sm:w-56 lg:w-auto">
                     Address
                   </TableHead>
                 </TableRow>
@@ -693,7 +693,7 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
                           <TableHead
                             colSpan={4}
                             scope="colgroup"
-                            className="sticky top-[calc(var(--app-header,0px)+2.5rem)] z-10 h-8 bg-tint-sky pl-6 text-xs font-semibold text-foreground/80 shadow-[inset_0_0_0_100vmax_var(--color-sunk)]"
+                            className="sticky top-[calc(var(--app-header,0px)+2.5rem)] z-10 h-8 bg-tint-stone pl-6 text-xs font-semibold text-foreground/80 shadow-[inset_0_0_0_100vmax_var(--color-sunk)]"
                           >
                             {day}
                           </TableHead>

@@ -3,6 +3,10 @@
 Release notes for wgdash. The dashboard shows a new version's section before you update, and the
 running version's section afterward.
 
+## v0.1.14
+
+- The Activity tab uses the plain gray panel: it is the only panel on the page, so it has no neighbour to stand apart from.
+
 ## v0.1.13
 
 - A new **Activity** tab keeps a connection log: when each peer connected, moved to a new address, or went quiet, with the address it came from. It keeps 1,000 events by default, across restarts, and you can change that on the page (100 to 10,000); once it is full, each new event overwrites the oldest.
