@@ -1,6 +1,8 @@
 package connlog
 
 import (
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -50,9 +52,13 @@ func TestTracker(t *testing.T) {
 	if len(ev) != 1 || ev[0].Kind != Roamed || ev[0].From != "1.1.1.1:5" || ev[0].Endpoint != "2.2.2.2:7" || ev[0].Peer != "laptop" {
 		t.Fatalf("roam: %+v", ev)
 	}
+	// the same host from another port (NAT rebinding) is not a move
+	if ev = tr.Observe(1015, peers, map[string]Status{"K1": {"2.2.2.2:9", 1012}}); len(ev) != 0 {
+		t.Fatalf("port change logged %v", ev)
+	}
 	// quiet for longer than the online window
 	ev = tr.Observe(1005+OnlineWindow, peers, map[string]Status{"K1": {"2.2.2.2:7", 1005}})
-	if len(ev) != 1 || ev[0].Kind != Disconnected || ev[0].Endpoint != "2.2.2.2:7" {
+	if len(ev) != 1 || ev[0].Kind != Disconnected || ev[0].Endpoint != "2.2.2.2:9" {
 		t.Fatalf("disconnect: %+v", ev)
 	}
 	// nothing new while it stays offline
@@ -141,5 +147,32 @@ func TestLogOverwritesOldestAndResizes(t *testing.T) {
 	}
 	if got := l.List(); len(got) != 6 || l.Max() != 10 {
 		t.Fatalf("grown: %d events, max %d", len(got), l.Max())
+	}
+}
+
+func TestOpenDropsPortOnlyMoves(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "log.json")
+	old := []Event{
+		{At: 1, Kind: Roamed, Peer: "a", From: "1.1.1.1:5", Endpoint: "1.1.1.1:6", Count: 1},
+		{At: 2, Kind: Roamed, Peer: "a", From: "1.1.1.1:6", Endpoint: "2.2.2.2:6", Count: 1},
+	}
+	b, _ := json.Marshal(old)
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l := Open(path, 100)
+	if got := l.List(); len(got) != 1 || got[0].Endpoint != "2.2.2.2:6" {
+		t.Fatalf("kept %+v", got)
+	}
+}
+
+func TestFoldKeepsFirst(t *testing.T) {
+	l := Open("", 100)
+	for _, at := range []int64{100, 105, 110} {
+		l.Add(Event{At: at, Kind: Rejected, Reason: BadMAC, Iface: "wg0", Endpoint: "198.51.100.9:4000"})
+	}
+	got := l.List()
+	if len(got) != 1 || got[0].Count != 3 || got[0].First != 100 || got[0].At != 110 {
+		t.Fatalf("got %+v", got)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,7 +19,7 @@ import (
 // Kinds of event.
 const (
 	Connected    = "connected"    // a handshake after the peer was offline
-	Roamed       = "roamed"       // still online, but from a new address
+	Roamed       = "roamed"       // still online, but from a new host (a new port alone is not logged)
 	Disconnected = "disconnected" // no handshake for OnlineWindow
 	Rejected     = "rejected"     // the kernel refused a handshake or packet
 )
@@ -51,6 +52,9 @@ type Event struct {
 	// From is the previous endpoint for Roamed, and the address the peer used for BadSource.
 	From  string `json:"from,omitempty"`
 	Count int    `json:"count,omitempty"` // folded refusals; 0 or 1 means once
+	// First is when the first of folded refusals came (At is the latest), so a burst's length
+	// tells a client retrying every few seconds from a one-off probe. 0 means At.
+	First int64 `json:"first,omitempty"`
 }
 
 // ------------------------------------------------------------------ log
@@ -74,6 +78,12 @@ func Open(path string, max int) *Log {
 			_ = json.Unmarshal(b, &l.events)
 		}
 	}
+	// versions before 0.1.16 logged a new source port as a move; drop those
+	n := len(l.events)
+	l.events = slices.DeleteFunc(l.events, func(e Event) bool {
+		return e.Kind == Roamed && e.From != "" && hostOf(e.From) == hostOf(e.Endpoint)
+	})
+	l.dirty = len(l.events) != n
 	l.trim()
 	return l
 }
@@ -91,6 +101,9 @@ func (l *Log) Add(evs ...Event) {
 		}
 		if e.Count == 0 {
 			e.Count = 1
+		}
+		if e.Kind == Rejected && e.First == 0 {
+			e.First = e.At
 		}
 		l.events = append(l.events, e)
 	}
@@ -115,6 +128,9 @@ func (l *Log) fold(e Event) bool {
 			continue
 		}
 		o.Count = max(o.Count, 1) + 1
+		if o.First == 0 {
+			o.First = o.At
+		}
 		o.At, o.Endpoint = e.At, e.Endpoint
 		l.events = append(append(l.events[:i:i], l.events[i+1:]...), o)
 		return true
@@ -248,7 +264,9 @@ func (t *Tracker) Observe(now int64, peers map[string]Peer, status map[string]St
 			ev.Kind, ev.At = Connected, min(now, st.Handshake)
 		case !cur.online && had && prev.online:
 			ev.Kind, ev.Endpoint = Disconnected, prev.endpoint
-		case cur.online && prev.endpoint != "" && cur.endpoint != "" && cur.endpoint != prev.endpoint:
+		// only a new host counts: NATs reassign the source port freely, and a peer whose port
+		// alternates (two devices sharing one key behind one router) would fill the log
+		case cur.online && prev.endpoint != "" && cur.endpoint != "" && hostOf(cur.endpoint) != hostOf(prev.endpoint):
 			ev.Kind, ev.From = Roamed, prev.endpoint
 		default:
 			continue

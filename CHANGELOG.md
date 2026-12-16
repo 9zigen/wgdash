@@ -3,6 +3,18 @@
 Release notes for wgdash. The dashboard shows a new version's section before you update, and the
 running version's section afterward.
 
+## v0.1.16
+
+- The Activity tab logs **New address** only when a peer's IP address changes, not when only its port does. Routers and mobile networks change the source port freely, so one peer could fill the log with hundreds of port changes. Port-only rows already in the log are removed when wgdash starts.
+- Refused handshakes from unknown clients now say what they most likely were:
+  - **From an address a peer connects from:** probably that device, or another one behind the same router, with an old config. Searching for the peer says so too, with a button to show those refusals.
+  - **A WireGuard client set up wrongly:** a key that is not a peer but knows this server's key (only a config for this server does), or a wrong server key that keeps retrying or comes back later.
+  - **A scan:** one short burst from an address no peer uses, shown in gray.
+- A new **Harmless** view holds scans and a peer's own IPv6 link-local packets, so **Refused** lists only refusals worth a look. The 24-hour summary counts rows the way the views do ("4 refusals (22 attempts) · 2 harmless").
+- Searching for a peer also lists the refusals from its address, so the list shows what the peer's summary describes.
+- The browser's Back button undoes a filter or search, and editing the address bar updates the view. Clicking a peer or an address in the log scrolls back to the top of the log and offers a way back.
+- On phones the log stays inside its panel: the filters scroll sideways, and a folded session shows its time range.
+
 ## v0.1.15
 
 - IPv6 link-local packets a device sends over the tunnel by itself (from `fe80::` addresses, for example router discovery) show in gray as harmless on the Activity tab, instead of as red refusals. They no longer count in the 24-hour summary, and searching for the peer no longer suggests adding a subnet for them.

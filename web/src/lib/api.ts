@@ -153,6 +153,8 @@ export interface ConnEvent {
   /** the previous address for "roamed", the address the peer used for "bad-source" */
   from?: string
   count?: number
+  /** for folded refusals, when the first came ("at" is the latest) */
+  first?: number
 }
 
 export interface ConnLog {
