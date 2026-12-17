@@ -3,6 +3,14 @@
 Release notes for wgdash. The dashboard shows a new version's section before you update, and the
 running version's section afterward.
 
+## v0.1.24
+
+- A peer that has gone quiet stays a **Gone quiet** card even when its last traffic was dropped for its address: that does not stop handshakes, so it is not why the peer is quiet. The address now shows as a second fix ("Also: …") with **Edit peer**, and the card's times agree.
+- **Possibly an old config** is amber under Worth knowing, keeps **Show config**, says "if it cannot" in its fix, and keeps its caveat visible on phones.
+- The time range has one pair of names, **24 hours** and **Whole log**. Searching for one peer, or opening the log from a card with older evidence, widens to the whole log and says so.
+- Traffic dropped for its source address reads **Dropped** in the log, as on the cards. Opening the log from a card about a peer searches by the peer's name, so its summary shows.
+- "Clears when…" moves into a card's Evidence. While a peer's summary is shown, its card is not repeated above it.
+
 ## v0.1.23
 
 - A **Possibly an old config** card for a peer that is down no longer hedges: it says "Re-import the config on Pixel phone: it has not connected for 2 d 16 h", offers **Show config**, and clears when the peer connects.

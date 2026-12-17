@@ -87,6 +87,9 @@ const KIND: Record<ConnEvent["kind"], { label: string; icon: LucideIcon; classNa
   rejected: { label: "Refused", icon: ShieldXIcon, className: "text-destructive-text" },
 }
 
+/** Traffic from a working tunnel, dropped for its source address: "dropped", as the cards say. */
+const DROPPED = { ...KIND.rejected, label: "Dropped" }
+
 /** A refusal that needs nothing doing: one word for it everywhere, as in the Harmless filter. */
 const HARMLESS = { label: "Harmless", icon: ShieldCheckIcon, className: "text-muted-foreground" }
 
@@ -338,7 +341,7 @@ function FixButton({ problem }: { problem: Problem }) {
 
 /** "Today 11:58:40 PM", or "Tue, Dec 15 04:26:55 AM" further back */
 function EvidenceRow({ e }: { e: ConnEvent }) {
-  const k = isHarmless(e) ? HARMLESS : KIND[e.kind]
+  const k = isHarmless(e) ? HARMLESS : e.reason === "bad-source" ? DROPPED : KIND[e.kind]
   const n = attempts(e)
   const day = dayLabel(e.at)
   return (
@@ -371,6 +374,7 @@ function ProblemCard({ problem, onOpenLog }: { problem: Problem; onOpenLog: () =
   const more = problem.events.length - EVIDENCE_SHOWN
   // one row says no more than the evidence line: go straight to the log instead
   const single = problem.events.length < 2
+  const hedged = problem.kind === "maybe-old-config"
   return (
     <li className="grid gap-2 rounded-xl bg-raised p-3 text-sm">
       <div className="grid gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,1fr)_auto]">
@@ -389,20 +393,27 @@ function ProblemCard({ problem, onOpenLog }: { problem: Problem; onOpenLog: () =
             <span className="[overflow-wrap:anywhere] text-muted-foreground">{problem.title}</span>
           </p>
           <p className="font-medium text-pretty">{problem.fix}.</p>
-          <button
-            type="button"
-            className="justify-self-start rounded-sm text-sm font-normal text-muted-foreground underline decoration-current/40 decoration-dotted underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:hidden"
-            aria-expanded={why}
-            aria-controls={causeId}
-            onClick={() => setWhy((w) => !w)}
+          {/* a "possibly" card keeps its caveat in view: it is the point of the card */}
+          {!hedged && (
+            <button
+              type="button"
+              className="justify-self-start rounded-sm text-sm font-normal text-muted-foreground underline decoration-current/40 decoration-dotted underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:hidden"
+              aria-expanded={why}
+              aria-controls={causeId}
+              onClick={() => setWhy((w) => !w)}
+            >
+              {why ? "Less" : "Why?"}
+            </button>
+          )}
+          <p
+            id={causeId}
+            className={cn("leading-relaxed text-pretty text-muted-foreground", !why && !hedged && "max-sm:hidden")}
           >
-            {why ? "Less" : "Why?"}
-          </button>
-          <p id={causeId} className={cn("leading-relaxed text-pretty text-muted-foreground", !why && "max-sm:hidden")}>
             {problem.cause}
           </p>
+          {problem.also && <p className="text-pretty">{problem.also}</p>}
           <p className="text-xs text-muted-foreground tabular-nums">
-            {problem.evidence}. {problem.clears}
+            {problem.evidence}.{single && ` ${problem.clears}`}
           </p>
         </div>
         <div className="flex flex-wrap items-start gap-2">
@@ -430,6 +441,7 @@ function ProblemCard({ problem, onOpenLog }: { problem: Problem; onOpenLog: () =
       </div>
       {open && (
         <div id={id} className="grid gap-2 border-t border-foreground/10 pt-2 text-xs">
+          <p className="text-muted-foreground">{problem.clears}</p>
           <ul className="grid gap-1">
             {problem.events.slice(0, EVIDENCE_SHOWN).map((e, i) => (
               <EvidenceRow key={`${e.at}-${i}`} e={e} />
@@ -590,8 +602,8 @@ function PeerSummary({
   if (problem) {
     // the same fix as its card, so there is one answer and nothing to go and find
     // the state line above already says how long it has been down
-    fix = `${problem.fix.replace(/: it has not connected for .*$/, "")}.`
-    text = `${problem.cause} ${problem.clears}`
+    fix = `${problem.short ?? problem.fix}.`
+    text = [problem.cause, problem.also, problem.clears].filter(Boolean).join(" ")
     action = <FixButton problem={problem} />
   } else if (own.length) {
     const last = own[0]
@@ -715,7 +727,9 @@ function EventRow({
       ? HARMLESS
       : verdict?.kind === "scan"
         ? { ...HARMLESS, icon: RadarIcon }
-        : KIND[e.kind]
+        : e.reason === "bad-source"
+          ? DROPPED
+          : KIND[e.kind]
   const peer = e.peer_id ? state.peers.find((p) => p.id === e.peer_id) : undefined
   const network = state.networks.length > 1 ? state.networks.find((n) => n.id === e.network_id) : undefined
   const n = attempts(e)
@@ -928,9 +942,17 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
     drillFrom.current = null
     setBack(null)
   }
+  /** a search that names exactly one peer: its summary and its whole history belong together */
+  const namesOnePeer = (text: string) => {
+    const t = text.trim().toLowerCase()
+    return !!t && state.peers.filter((p) => p.name.toLowerCase().includes(t)).length === 1
+  }
   /** narrowing from a row or a summary: offer the way back, and bring the summary into view */
   const drill = (f: Filter, text: string, opts: { day?: boolean } = {}) => {
-    const next = { filter: f, query: text, day: opts.day ?? day }
+    const next = { filter: f, query: text, day: opts.day ?? (namesOnePeer(text) ? false : day) }
+    // say so when the narrowing also widens the time range, which changes the counts
+    if (day && !next.day)
+      toast("Showing the whole log", { description: "What this shows goes back further than 24 hours." })
     drillFrom.current = document.activeElement as HTMLElement | null
     setViewState(next)
     setShown(PAGE)
@@ -941,6 +963,8 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
     if (top < 0 || top > window.innerHeight * 0.6) logHeading.current?.scrollIntoView({ block: "start" })
   }
   const updated = Math.floor(log.dataUpdatedAt / 1000)
+  /** the peer summary below says the same as this card, with its fix: show it once */
+  const notSummarised = (p: Problem) => !(ctx.peerId && p.peer?.id === ctx.peerId)
   const nowSec = Math.floor(Date.now() / 1000)
   const control = "h-11 sm:h-8"
   // the chosen filter is a solid fill, so it reads at a glance against the panel in both themes
@@ -963,11 +987,11 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
       </CardHeader>
       <CardContent className="grid grid-cols-[minmax(0,1fr)] gap-3 px-0 sm:px-0">
         {[
-          { title: "Needs action", problems: acting },
+          { title: "Needs action", problems: acting.filter(notSummarised) },
           // the watch list waits on a phone, where the screen is short; the fixes come first
           {
             title: "Worth knowing",
-            problems: watching,
+            problems: watching.filter(notSummarised),
             fold: acting.length > 0 && !watching.some((p) => p.peer && !isOnline(p.peer, status)),
           },
         ].map((g) => (
@@ -1104,7 +1128,7 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
                   className={cn(control, "shrink-0")}
                   aria-label={`Time span: ${day ? "last 24 hours" : "whole log"}`}
                 >
-                  {day ? "24 h" : "All time"}
+                  {day ? "24 hours" : "Whole log"}
                   <ChevronDownIcon />
                 </Button>
               </DropdownMenuTrigger>
@@ -1125,7 +1149,9 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
               <Input
                 type="search"
                 value={query}
-                onChange={(e) => setView(filter, e.target.value, { typing: true })}
+                onChange={(e) =>
+                  setView(filter, e.target.value, { typing: true, day: namesOnePeer(e.target.value) ? false : day })
+                }
                 placeholder="Peer, network or address"
                 aria-label="Filter by peer, network or address"
                 className={cn(control, "pl-8")}

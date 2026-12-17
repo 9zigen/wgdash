@@ -273,10 +273,17 @@ export type Problem = {
   from?: string
   /** for "edit": the network to offer adding */
   suggest?: string
+  /** a second, smaller thing to fix, which the action is for: not why the card exists */
+  also?: string
+  /** the fix in a peer summary, whose state line already says how long the peer has been down */
+  short?: string
 }
 
-/** Needs action: a kind the admin fixes, or any problem this page has a fix for. */
-export const actionable = (p: Problem) => TONE[p.kind] === "act" || !!p.action
+/**
+ * Needs action: a kind the admin fixes. A watch kind stays a watch even with a button: a card that
+ * says "possibly" is not urgent, and a quiet peer's side fix is not why it is quiet.
+ */
+export const actionable = (p: Problem) => TONE[p.kind] === "act"
 
 /** A peer with at least this many sessions, silent this many times its usual gap (and over a day), has gone quiet. */
 const QUIET_MIN_SESSIONS = 3
@@ -392,11 +399,14 @@ export function findProblems(
         kind: "maybe-old-config",
         title: peer.name,
         peer,
-        search: host,
-        // the peer being down settles the "if": then it is the likeliest fix, and this page has it
+        // by name, so the log also shows the peer's own events and its summary
+        search: peer.name,
+        // the fix keeps its "if": the refusals may not be this peer's. When it is down, say for how
+        // long and offer the config, but it stays a watch
         ...(status && !isOnline(peer, status)
           ? {
-              fix: `Re-import the config on ${peer.name}: it has not connected for ${span(now - lastWorked(peer))}`,
+              fix: `${peer.name} has not connected for ${span(now - lastWorked(peer))}; if it cannot, re-import its config`,
+              short: "If it cannot connect, re-import its config",
               action: "config" as const,
             }
           : { fix: `If ${peer.name} cannot connect, re-import its config there` }),
@@ -527,7 +537,8 @@ export function findProblems(
           filter: "all" as const,
           search: p.name,
           last: lastOk,
-          evidence: `Silent for ${span(silent)}; it usually connects every ${span(usual)}`,
+          // the cause gives the silence; this is what the rhythm rests on
+          evidence: `${plural(starts.length, "session")} in the log, the last one started ${since(starts[starts.length - 1])}`,
           clears: `Clears when ${p.name} connects.`,
         }
         // when the log says why it stopped, the card is named after that cause
@@ -541,16 +552,18 @@ export function findProblems(
             cause: `It still reaches the server, but its handshakes are refused, the latest ${since(refusedSince.at)}: its config has old keys.`,
           })
         else if (lastSign && provesSession(lastSign) && lastSign.from) {
+          // dropped LAN traffic does not stop handshakes, so it is not why the peer is quiet: the card
+          // stays "gone quiet", and the address is a second thing to fix
           const s = sourceFix(p.name, lastSign.from, netOf(p))
           out.push({
             ...base,
-            kind: "source",
             action: s.action,
             from: lastSign.from,
             suggest: s.suggest,
             events: mine.filter((e) => !isHarmless(e)).slice(0, 3),
-            fix: s.fix,
-            cause: `Its last traffic, ${since(lastSign.at)}, came from ${lastSign.from}, which is not one of its allowed addresses, so WireGuard dropped it.${s.why ? ` ${s.why}` : ""}`,
+            fix: `Check that ${p.name} is on, online and has its tunnel switched on`,
+            cause: `It usually connects every ${span(usual)}, but nothing has come from it for ${span(silent)}.`,
+            also: `Also: its traffic from ${lastSign.from} was dropped, ${since(lastSign.at)}, as not one of its allowed addresses. ${s.fix}.${s.why ? ` ${s.why}` : ""}`,
           })
         } else
           out.push({

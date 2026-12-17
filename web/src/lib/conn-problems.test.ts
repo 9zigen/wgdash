@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { AppState, ConnEvent, ConnLog, Network, Peer, Status } from "@/lib/api"
-import { findProblems, inPrefix, makeDiagnose, sourceKind, type Problem } from "@/lib/conn-problems"
+import { actionable, findProblems, inPrefix, makeDiagnose, sourceKind, type Problem } from "@/lib/conn-problems"
 
 const NOW = 1_800_000_000
 const H = 3600
@@ -126,7 +126,9 @@ describe("findProblems", () => {
       const ps = problems(log(...l.events, moved), state(phone), status({ p1: { ago: 2 * D } }))
       // the peer is down, so the likeliest fix is offered, without an "if"
       expect(ps[0]).toMatchObject({ kind: "maybe-old-config", peer: phone, action: "config" })
-      expect(ps[0].fix).toMatch(/^Re-import the config on Phone: it has not connected for 1 d 23 h$/)
+      expect(ps[0].fix).toBe("Phone has not connected for 1 d 23 h; if it cannot, re-import its config")
+      // a "possibly" stays a watch, button or not
+      expect(actionable(ps[0])).toBe(false)
       expect(ps[0].clears).toMatch(/^Clears when Phone connects/)
       expect(ps[0].cause).toMatch(/used another address since/)
     })
@@ -228,7 +230,10 @@ describe("findProblems", () => {
         from: "192.168.88.15",
       })
       const [p] = problems(log(...sessions, drop), state(phone), status({ p1: { ago: 5 * D } }))
-      expect(p).toMatchObject({ kind: "source", action: "edit", suggest: "192.168.88.0/24" })
+      // dropped LAN traffic is not why it went quiet: a second fix on the quiet card
+      expect(p).toMatchObject({ kind: "quiet", action: "edit", suggest: "192.168.88.0/24" })
+      expect(p.fix).toMatch(/^Check that Phone is on/)
+      expect(p.also).toMatch(/^Also: its traffic from 192\.168\.88\.15 was dropped/)
     })
   })
 
@@ -249,7 +254,7 @@ describe("findProblems", () => {
       refused(at, "203.0.113.7:51820", "bad-source", { peer_id: "p1", peer: "Phone", from })
     const l = log(...sessions, drop("192.168.88.15", NOW - 5 * D + 60), drop("fe80::1", NOW - 5 * D + 120))
     const [p] = problems(l, state(phone), status({ p1: { ago: 5 * D } }))
-    expect(p.kind).toBe("source")
+    expect(p.kind).toBe("quiet")
     expect(p.events[0].from).toBe("192.168.88.15")
     expect(p.events.some((e) => e.from === "fe80::1")).toBe(false)
   })
