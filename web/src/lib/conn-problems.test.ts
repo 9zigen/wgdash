@@ -183,6 +183,64 @@ describe("findProblems", () => {
     expect(problems(l, state(phone), status())).toEqual([])
   })
 
+  describe("a quiet peer whose log says why", () => {
+    const sessions = [connected(phone, NOW - 7 * D), connected(phone, NOW - 6 * D), connected(phone, NOW - 5 * D)]
+
+    it("is an old config when its handshakes are refused since", () => {
+      const l = log(...sessions, refused(NOW - 2 * D, "203.0.113.7:4000", "unknown-key"))
+      const [p] = problems(l, state(phone), status({ p1: { ago: 5 * D } }))
+      expect(p).toMatchObject({ kind: "old-config", action: "config" })
+    })
+
+    it("is a wrong source address when its last traffic was dropped for one", () => {
+      const drop = refused(NOW - 5 * D + 60, "203.0.113.7:51820", "bad-source", {
+        peer_id: "p1",
+        peer: "Phone",
+        from: "192.168.88.15",
+      })
+      const [p] = problems(log(...sessions, drop), state(phone), status({ p1: { ago: 5 * D } }))
+      expect(p).toMatchObject({ kind: "source", action: "edit", suggest: "192.168.88.0/24" })
+    })
+  })
+
+  it("puts unknown clients with the wrong keys on one card", () => {
+    const l = log(
+      refused(NOW - H, "192.0.2.3:1234", "unknown-key"),
+      refused(NOW - 2 * H, "192.0.2.4:1234", "unknown-key"),
+    )
+    const ps = problems(l, state(phone), status())
+    expect(ps).toHaveLength(1)
+    expect(ps[0]).toMatchObject({ kind: "client", title: "2 addresses", search: "" })
+    expect(ps[0].cause).toMatch(/192\.0\.2\.3 and 192\.0\.2\.4/)
+  })
+
+  it("says when each card clears", () => {
+    const l = log(
+      connected(phone, NOW - 3 * D),
+      disconnected(phone, NOW - 2 * D),
+      refused(NOW - H, "203.0.113.7:4000", "unknown-key"),
+    )
+    const [p] = problems(l, state(phone), status({ p1: { ago: 2 * D } }))
+    expect(p.clears).toMatch(/Clears when Phone connects/)
+  })
+
+  it("keeps a burst of address changes for a day", () => {
+    const roam = (at: number) =>
+      ev({
+        at,
+        kind: "roamed",
+        peer_id: "p1",
+        peer: "Phone",
+        network_id: "n1",
+        endpoint: "198.51.100.1:1",
+        from: "198.51.100.2:1",
+      })
+    const l = log(roam(NOW - 5 * H), roam(NOW - 5 * H - 600), roam(NOW - 5 * H - 1200), roam(NOW - 5 * H - 1800))
+    expect(problems(l, state(phone), status({ p1: { ago: 30 } }))[0]?.kind).toBe("flapping")
+    const spread = log(roam(NOW - H), roam(NOW - 3 * H), roam(NOW - 5 * H), roam(NOW - 7 * H))
+    expect(problems(spread, state(phone), status({ p1: { ago: 30 } }))).toEqual([])
+  })
+
   it("finds an address that keeps changing", () => {
     const roam = (at: number, endpoint: string, from: string) =>
       ev({ at, kind: "roamed", peer_id: "p1", peer: "Phone", network_id: "n1", endpoint, from })

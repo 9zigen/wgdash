@@ -98,6 +98,8 @@ export interface PeerStatus {
 export interface Status {
   now: number
   peers: Record<string, PeerStatus>
+  /** by peer ID: when the connection log last saw the peer, which outlives an interface restart */
+  seen?: Record<string, number>
 }
 
 export interface Plan {

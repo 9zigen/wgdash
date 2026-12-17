@@ -383,7 +383,12 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, 200, s.stateView())
 	}))
 	mux.HandleFunc("GET /api/status", s.auth(func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]any{"now": time.Now().Unix(), "peers": s.Sys.Status()})
+		// seen: when the connection log last saw each peer, for after the kernel has forgotten
+		seen := map[string]int64{}
+		if s.ConnLog != nil {
+			seen = s.ConnLog.LastSeen()
+		}
+		writeJSON(w, 200, map[string]any{"now": time.Now().Unix(), "peers": s.Sys.Status(), "seen": seen})
 	}))
 	mux.HandleFunc("GET /api/plan", s.auth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, s.Sys.BuildPlan(s.Store.Snapshot()))

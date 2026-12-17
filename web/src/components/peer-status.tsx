@@ -4,11 +4,21 @@ import { cn } from "@/lib/utils"
 
 export type PeerTone = "on" | "idle" | "new" | "off"
 
+/**
+ * When the peer last worked: its latest handshake, or, once the kernel has forgotten that (an
+ * interface restart or a reboot clears it), the last time the connection log saw it.
+ */
+export function lastSeen(p: Peer, status?: Status) {
+  const hs = status?.peers[p.public_key]?.handshake ?? 0
+  const logged = status?.seen?.[p.id] ?? 0
+  return { at: Math.max(hs, logged), fromLog: !hs && logged > 0 }
+}
+
 export function peerState(p: Peer, status?: Status) {
-  const s = status?.peers[p.public_key]
+  const { at } = lastSeen(p, status)
   if (!p.enabled) return { tone: "off", label: "Disabled" } as const
-  if (!s || !s.handshake) return { tone: "new", label: "Never connected" } as const
-  return status!.now - s.handshake < 180
+  if (!at) return { tone: "new", label: "Never connected" } as const
+  return status!.now - at < 180
     ? ({ tone: "on", label: "Online" } as const)
     : ({ tone: "idle", label: "Idle" } as const)
 }
@@ -23,10 +33,11 @@ export const toneText: Record<PeerTone, string> = {
 
 /** "handshake 4s ago" while online, "last seen 3d ago" once it went quiet. */
 export function seenText(p: Peer, status?: Status) {
-  const s = status?.peers[p.public_key]
-  if (!s?.handshake || !status) return ""
-  const online = p.enabled && status.now - s.handshake < 180
-  return `${online ? "handshake" : "last seen"} ${ago(s.handshake, status.now)}`
+  const { at, fromLog } = lastSeen(p, status)
+  if (!at || !status) return ""
+  const online = p.enabled && status.now - at < 180
+  if (fromLog) return `last seen ${ago(at, status.now)} (connection log)`
+  return `${online ? "handshake" : "last seen"} ${ago(at, status.now)}`
 }
 
 /**

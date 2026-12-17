@@ -52,15 +52,16 @@ const MikroTikExport = React.lazy(() =>
  * lan: open on the "LAN behind this peer" field, for a peer whose traffic came from an address
  * outside its allowed ones; why says so, and suggest is the network to offer adding.
  */
-type LanHint = { why: string; suggest?: string }
+type LanHint = { why: string; suggest?: string; saved?: string }
 type OpenOpts = { peer?: Peer; template?: PeerTemplateId; networkId?: string; lan?: LanHint }
-type Ctx = { open: (o?: OpenOpts) => void; showConfig: (peerId: string) => void }
+/** note: one line of what to do with the config, for a dialog opened to fix something */
+type Ctx = { open: (o?: OpenOpts) => void; showConfig: (peerId: string, note?: string) => void }
 const PeerDialogContext = React.createContext<Ctx>({ open: () => {}, showConfig: () => {} })
 export const usePeerDialogs = () => React.useContext(PeerDialogContext)
 
 export function PeerDialogProvider({ state, children }: { state: AppState; children: React.ReactNode }) {
   const [editing, setEditing] = React.useState<OpenOpts | null>(null)
-  const [conf, setConf] = React.useState<string | null>(null)
+  const [conf, setConf] = React.useState<{ id: string; note?: string } | null>(null)
   // these dialogs open from anywhere, not from a Radix trigger, so closing has nothing to return
   // focus to: remember what had it, and give it back
   const opener = React.useRef<HTMLElement | null>(null)
@@ -79,9 +80,9 @@ export function PeerDialogProvider({ state, children }: { state: AppState; child
         remember()
         setEditing(o)
       },
-      showConfig: (id) => {
+      showConfig: (id, note) => {
         remember()
-        setConf(id)
+        setConf({ id, note })
       },
     }),
     [],
@@ -102,13 +103,14 @@ export function PeerDialogProvider({ state, children }: { state: AppState; child
           }}
           onCreated={(id) => {
             handover.current = true
-            setConf(id)
+            setConf({ id })
           }}
         />
       )}
       {conf && (
         <ConfigDialog
-          peer={state.peers.find((p) => p.id === conf)}
+          peer={state.peers.find((p) => p.id === conf.id)}
+          note={conf.note}
           state={state}
           onClose={() => {
             setConf(null)
@@ -340,7 +342,7 @@ function PeerDialog({
       return peer ? api("PATCH", `/api/peers/${peer.id}`, body) : api("POST", "/api/peers", body)
     },
     {
-      success: peer ? "Peer saved" : "Peer created",
+      success: peer ? (opts.lan?.saved ?? "Peer saved") : "Peer created",
       onSuccess: (r) => {
         // hand over to the config dialog first, so closing this one knows not to return focus
         if (!peer && r.id) onCreated(r.id)
@@ -413,7 +415,7 @@ function PeerDialog({
       description="For routers and site gateways: subnets the VPS routes to this peer and shares with every peer that can reach it."
     >
       {opts.lan && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-warning/10 p-2 text-xs text-warning-text">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-sunk p-2 text-xs">
           <span className="min-w-48 flex-1">{opts.lan.why}</span>
           {opts.lan.suggest && !lanSubnets.includes(opts.lan.suggest) && (
             <Button
@@ -491,7 +493,9 @@ function PeerDialog({
           </DialogTitle>
           <DialogDescription>
             {peer
-              ? "Changes apply immediately. Routing changes require the client to re-import its config."
+              ? opts.lan
+                ? "Changes apply immediately. Adding the network below needs no change on the device."
+                : "Changes apply immediately. Routing changes require the client to re-import its config."
               : step === "pick"
                 ? "Pick a role to start from – everything stays editable."
                 : template?.description}
@@ -861,7 +865,9 @@ function ConnectionLine({
             : waiting
               ? stuck
                 ? "Still no handshake"
-                : "Waiting for the first handshake"
+                : status.seen?.[peer.id]
+                  ? "Waiting for a handshake"
+                  : "Waiting for the first handshake"
               : st.tone === "on"
                 ? "Connected"
                 : st.label}
@@ -910,7 +916,17 @@ function ConnectionLine({
   )
 }
 
-function ConfigDialog({ peer, state, onClose }: { peer?: Peer; state?: AppState; onClose: () => void }) {
+function ConfigDialog({
+  peer,
+  note,
+  state,
+  onClose,
+}: {
+  peer?: Peer
+  note?: string
+  state?: AppState
+  onClose: () => void
+}) {
   const [conf, setConf] = React.useState<string | null>(null)
   const router = !!peer && (peer.routed_subnets.length > 0 || peer.public_prefixes.length > 0 || !!peer.public_ipv4)
   const [tab, setTab] = React.useState(router ? "mikrotik" : "conf")
@@ -934,6 +950,27 @@ function ConfigDialog({ peer, state, onClose }: { peer?: Peer; state?: AppState;
                   : "Import into the device's WireGuard client."}
           </DialogDescription>
         </DialogHeader>
+        {state && !state.settings.endpoint && (
+          <Alert variant="warning">
+            <AlertDescription>
+              <p>
+                No public endpoint is set, so this config points at a placeholder and cannot connect.{" "}
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => {
+                    onClose()
+                    location.hash = "settings"
+                  }}
+                >
+                  Set it in Settings
+                </button>{" "}
+                first.
+              </p>
+            </AlertDescription>
+          </Alert>
+        )}
+        {note && <p className="rounded-lg bg-sunk px-3 py-2 text-sm">{note}</p>}
         <ConnectionLine
           peer={peer}
           host={state?.settings.endpoint}

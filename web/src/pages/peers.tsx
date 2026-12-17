@@ -20,7 +20,7 @@ import { toast } from "sonner"
 
 import { useConfirm } from "@/components/confirm"
 import { RoutingBadges } from "@/components/peer-badges"
-import { type PeerTone, peerState, seenText, StatusDot, toneText } from "@/components/peer-status"
+import { lastSeen, type PeerTone, peerState, seenText, StatusDot, toneText } from "@/components/peer-status"
 import { usePeerDialogs } from "@/components/peer-dialog"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -601,7 +601,6 @@ export function PeersPage({ state, status }: { state: AppState; status?: Status 
               <ul className="divide-y lg:hidden">
                 {rows.map((p) => {
                   const n = netById(p.network_id)
-                  const s = status?.peers[p.public_key]
                   const st = peerState(p, status)
                   return (
                     <li key={p.id} className="grid gap-2 px-4 py-3 sm:px-6">
@@ -618,7 +617,7 @@ export function PeersPage({ state, status }: { state: AppState; status?: Status 
                           <span className="flex items-center gap-2 text-xs text-muted-foreground">
                             <StatusDot tone={st.tone} />
                             <span className={cn("font-medium", toneText[st.tone])}>{st.label}</span>
-                            {s?.handshake ? <span className="truncate">{seenText(p, status)}</span> : null}
+                            {seenText(p, status) && <span className="truncate">{seenText(p, status)}</span>}
                           </span>
                         </div>
                         {actionsFor(p, scannable(p))}
@@ -761,10 +760,13 @@ export function PeersPage({ state, status }: { state: AppState; status?: Status 
                             >
                               <StatusDot tone={st.tone} />
                               <span className={cn("font-medium", toneText[st.tone])}>{st.label}</span>
-                              {s?.handshake && status ? (
-                                <span className="text-xs text-muted-foreground">
-                                  {ago(s.handshake, status.now)}
-                                  {s.endpoint && <span className="sr-only"> from {s.endpoint}</span>}
+                              {lastSeen(p, status).at && status ? (
+                                <span
+                                  className="text-xs text-muted-foreground"
+                                  title={lastSeen(p, status).fromLog ? "From the connection log" : undefined}
+                                >
+                                  {ago(lastSeen(p, status).at, status.now)}
+                                  {s?.endpoint && <span className="sr-only"> from {s.endpoint}</span>}
                                 </span>
                               ) : null}
                             </div>

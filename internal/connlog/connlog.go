@@ -178,6 +178,22 @@ func (l *Log) List() []Event {
 	return out
 }
 
+// LastSeen is, by peer ID, the last time the log saw each peer working: connecting, moving,
+// going quiet, or sending traffic WireGuard dropped for its address (which needs a live tunnel).
+// The kernel forgets handshakes when an interface restarts; the log does not.
+func (l *Log) LastSeen() map[string]int64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := map[string]int64{}
+	for _, e := range l.events {
+		if e.PeerID == "" || (e.Kind == Rejected && e.Reason != BadSource) {
+			continue
+		}
+		out[e.PeerID] = max(out[e.PeerID], e.At)
+	}
+	return out
+}
+
 // Clear forgets every event.
 func (l *Log) Clear() {
 	l.mu.Lock()

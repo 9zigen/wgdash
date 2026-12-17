@@ -176,3 +176,17 @@ func TestFoldKeepsFirst(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+func TestLastSeen(t *testing.T) {
+	l := Open("", 100)
+	l.Add(
+		Event{At: 10, Kind: Connected, PeerID: "a"},
+		Event{At: 20, Kind: Disconnected, PeerID: "a"},
+		Event{At: 30, Kind: Rejected, Reason: BadSource, PeerID: "b", From: "192.168.1.2", Endpoint: "1.2.3.4:5"},
+		Event{At: 40, Kind: Rejected, Reason: UnknownKey, Endpoint: "1.2.3.4:6"},
+	)
+	got := l.LastSeen()
+	if len(got) != 2 || got["a"] != 20 || got["b"] != 30 {
+		t.Fatalf("LastSeen = %v, want a:20 b:30", got)
+	}
+}

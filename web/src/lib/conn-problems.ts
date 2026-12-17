@@ -222,6 +222,8 @@ export type Problem = {
   cause: string
   /** the counts and times it rests on */
   evidence: string
+  /** when the card goes away by itself */
+  clears: string
   /** the log rows behind it, newest first, shown on the card */
   events: ConnEvent[]
   last: number
@@ -245,12 +247,6 @@ const QUIET_MIN_SESSIONS = 3
 const QUIET_FACTOR = 3
 /** This many address changes within an hour is one device fighting another for the peer. */
 const FLAP_CHANGES = 4
-
-/** "1 refusal (4 attempts)", or just "4 attempts" when each row is one */
-function countText(evs: ConnEvent[]) {
-  const n = sum(evs)
-  return n === evs.length ? plural(n, "attempt") : `${plural(evs.length, "refusal")} (${plural(n, "attempt")})`
-}
 
 /** "a and b", "a, b and c" */
 const listText = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`)
@@ -292,8 +288,8 @@ function sourceFix(
 /**
  * The open problems, the fixable ones first. Everything clears by itself: a refusal after a day
  * without new attempts (or, for an old config, once the peer connects again), a quiet peer when it
- * connects, a flapping one after an hour without changes. The cards and the peer summary both
- * read this.
+ * connects, a flapping one after a day without a burst of changes. The cards and the peer summary
+ * both read this.
  */
 export function findProblems(
   log: ConnLog,
@@ -309,7 +305,7 @@ export function findProblems(
   const out: Problem[] = []
 
   // refusals worth a look in the last day, one problem per source; events are newest first
-  type Source = Omit<Problem, "evidence" | "last" | "filter" | "events">
+  type Source = Omit<Problem, "evidence" | "last" | "filter" | "events" | "clears">
   const groups = new Map<string, { source: Source; evs: ConnEvent[] }>()
   for (const e of log.events) {
     if (e.kind !== "rejected" || e.at < now - DAY || ignorable(e, diagnose)) continue
@@ -382,8 +378,9 @@ export function findProblems(
         cause: detail(e),
       }
     } else {
+      // every unknown client with the wrong keys shares one card: the advice is the same for each
       source = {
-        key: `host:${host}`,
+        key: "unknown-clients",
         kind: "client",
         title: host,
         search: host,
@@ -400,12 +397,27 @@ export function findProblems(
     // an old config is fixed once the peer makes a fresh connection after the last refusal
     if (source.kind === "old-config" && source.peer && connectedAfter(source.peer.id, last)) continue
     const first = Math.min(...evs.map((e) => e.first ?? e.at))
+    const hosts = [...new Set(evs.map((e) => hostOf(e.endpoint)))]
+    const merged =
+      hosts.length > 1
+        ? {
+            title: plural(hosts.length, "address", "addresses"),
+            search: "",
+            fix: "If you know these devices, re-import their configs; if not, there is nothing to do",
+            cause: `Refused handshakes from ${listText(hosts)} look like WireGuard clients with the wrong keys rather than scanners: they came back or kept retrying.`,
+          }
+        : {}
     out.push({
       ...source,
+      ...merged,
       filter: "refused",
       last,
       events: evs,
-      evidence: `${countText(evs)}${last - first >= 60 ? ` over ${span(last - first)}` : ""}, latest ${ago(last, now)}`,
+      evidence: `${plural(sum(evs), "attempt")}${last - first >= 60 ? ` over ${span(last - first)}` : ""}, latest ${ago(last, now)}`,
+      clears:
+        source.kind === "old-config" && source.peer
+          ? `Clears when ${source.peer.name} connects, or after a day without new attempts.`
+          : "Clears after a day without new attempts.",
     })
   }
 
@@ -448,11 +460,14 @@ export function findProblems(
           filter: "all" as const,
           search: p.name,
           last: lastOk,
-          evidence: `usually every ${span(usual)}, nothing working for ${span(silent)}`,
+          evidence: `Silent for ${span(silent)}; it usually connects every ${span(usual)}`,
+          clears: `Clears when ${p.name} connects.`,
         }
+        // when the log says why it stopped, the card is named after that cause
         if (refusedSince)
           out.push({
             ...base,
+            kind: "old-config",
             action: "config",
             events: [refusedSince, ...mine.slice(0, 2)],
             fix: `Re-import the config on ${p.name}`,
@@ -462,6 +477,7 @@ export function findProblems(
           const s = sourceFix(p.name, lastSign.from, netOf(p))
           out.push({
             ...base,
+            kind: "source",
             action: s.action,
             from: lastSign.from,
             suggest: s.suggest,
@@ -479,33 +495,35 @@ export function findProblems(
       }
     }
 
-    // address keeps changing: two devices with one config, or a router with two internet links
-    const moves = mine.filter((e) => e.kind === "roamed")
-    if (moves.length && now - moves[0].at < HOUR) {
-      const burst = moves.filter((e) => e.at >= moves[0].at - HOUR)
-      if (burst.length >= FLAP_CHANGES) {
-        const hosts = [
-          ...new Set(
-            burst
-              .flatMap((e) => [e.endpoint, e.from])
-              .filter((x): x is string => !!x)
-              .map(hostOf),
-          ),
-        ]
-        out.push({
-          key: `flap:${p.id}`,
-          kind: "flapping",
-          title: p.name,
-          peer: p,
-          filter: "moved",
-          search: p.name,
-          last: moves[0].at,
-          events: burst,
-          fix: `Give each device that uses ${p.name}'s config its own peer`,
-          cause: `Its address keeps switching between ${listText(hosts.slice(0, 3))}: usually one config on two devices, which take the tunnel from each other, or a router with two internet links.`,
-          evidence: `${plural(burst.length, "change")} over ${span(moves[0].at - burst[burst.length - 1].at)}, the latest ${ago(moves[0].at, now)}`,
-        })
-      }
+    // address keeps changing: two devices with one config, or a router with two internet links.
+    // FLAP_CHANGES changes within an hour, at any point in the last day, keep the card up
+    const moves = mine.filter((e) => e.kind === "roamed" && e.at >= now - DAY)
+    const flapped = moves.some(
+      (e, i) => i + FLAP_CHANGES - 1 < moves.length && e.at - moves[i + FLAP_CHANGES - 1].at <= HOUR,
+    )
+    if (flapped) {
+      const hosts = [
+        ...new Set(
+          moves
+            .flatMap((e) => [e.endpoint, e.from])
+            .filter((x): x is string => !!x)
+            .map(hostOf),
+        ),
+      ]
+      out.push({
+        key: `flap:${p.id}`,
+        kind: "flapping",
+        title: p.name,
+        peer: p,
+        filter: "moved",
+        search: p.name,
+        last: moves[0].at,
+        events: moves,
+        fix: `Give each device that uses ${p.name}'s config its own peer`,
+        cause: `Its address keeps switching between ${listText(hosts.slice(0, 3))}: usually one config on two devices, which take the tunnel from each other, or a router with two internet links.`,
+        evidence: `${plural(moves.length, "change")} over ${span(moves[0].at - moves[moves.length - 1].at)}, the latest ${ago(moves[0].at, now)}`,
+        clears: "Clears after a day without a burst of changes.",
+      })
     }
   }
 

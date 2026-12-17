@@ -3,6 +3,18 @@
 Release notes for wgdash. The dashboard shows a new version's section before you update, and the
 running version's section afterward.
 
+## v0.1.21
+
+- A peer the kernel has forgotten (after a reboot or an interface restart) no longer shows as **Never connected** when the connection log saw it: the Peers tab and the Activity tab say "Idle · last seen 2d ago (connection log)".
+- Each Activity card is named after its cause: a quiet peer whose handshakes are refused is an **Old config**, and one whose traffic came from an unlisted address is a **Wrong source address**. Every card says when it clears ("Clears when Pixel phone connects").
+- Unknown clients with the wrong keys share one card that lists their addresses. A card with a single log row links straight to the log.
+- A burst of address changes keeps its **Address keeps changing** card for a day, not an hour.
+- Searching for a peer with a problem shows the card's own fix (Show config or Edit peer) in its summary.
+- **Show config** from a card says what to do with the config and when the card clears, and warns when no public endpoint is set, since the config would point at a placeholder.
+- **Edit peer** from a wrong-source card says the device needs no change, and the message after saving matches the card.
+- The 24-hour line counts new connections and address changes. The log says what its filter counts cover. Finished sessions show a muted check, and harmless refusals are called "Harmless" everywhere.
+- On phones the filters sit in two rows instead of scrolling, and the cards use more of the width.
+
 ## v0.1.20
 
 - An **old config** card no longer asks you to re-import a peer that is connected right now. Refusals from its address while it is online now read as another device behind the same router (or a second copy of its config) trying too, under Worth knowing.

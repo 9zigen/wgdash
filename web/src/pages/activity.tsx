@@ -15,6 +15,7 @@ import {
   RadarIcon,
   RotateCwIcon,
   SearchIcon,
+  ShieldCheckIcon,
   ShieldXIcon,
   SlidersHorizontalIcon,
   XIcon,
@@ -83,6 +84,9 @@ const KIND: Record<ConnEvent["kind"], { label: string; icon: LucideIcon; classNa
   disconnected: { label: "Went quiet", icon: CircleMinusIcon, className: "text-muted-foreground" },
   rejected: { label: "Refused", icon: ShieldXIcon, className: "text-destructive-text" },
 }
+
+/** A refusal that needs nothing doing: one word for it everywhere, as in the Harmless filter. */
+const HARMLESS = { label: "Harmless", icon: ShieldCheckIcon, className: "text-muted-foreground" }
 
 const clock = (ts: number) =>
   new Date(ts * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" })
@@ -284,6 +288,9 @@ const PROBLEM: Record<ProblemKind, { label: string; icon: LucideIcon }> = {
   flapping: { label: "Address keeps changing", icon: ArrowRightLeftIcon },
 }
 
+/** "clears when Pixel phone connects.": the card's own line, to end a sentence that names it */
+const clearsLater = (p: Problem) => p.clears.replace(/^Clears/, "clears")
+
 /** The fix this page can do itself; the others are on the device, and the card says so. */
 function FixButton({ problem }: { problem: Problem }) {
   const dialogs = usePeerDialogs()
@@ -291,7 +298,16 @@ function FixButton({ problem }: { problem: Problem }) {
   if (!peer || !action) return null
   const forPeer = <span className="sr-only"> for {peer.name}</span>
   return action === "config" ? (
-    <Button size="sm" className="h-11 sm:h-8" onClick={() => dialogs.showConfig(peer.id)}>
+    <Button
+      size="sm"
+      className="h-11 sm:h-8"
+      onClick={() =>
+        dialogs.showConfig(
+          peer.id,
+          `Replace the tunnel on ${peer.name} with this config: remove the old one first, or import over it. The “${PROBLEM[problem.kind].label}” card ${clearsLater(problem)}`,
+        )
+      }
+    >
       <QrCodeIcon /> Show config{forPeer}
     </Button>
   ) : (
@@ -303,8 +319,9 @@ function FixButton({ problem }: { problem: Problem }) {
           peer,
           lan: problem.from
             ? {
-                why: `Its traffic came from ${problem.from}, which none of its addresses or networks cover. If that address is on a network behind ${peer.name}, add the network here.`,
+                why: `Its traffic came from ${problem.from}, which none of its addresses or networks cover. If that address is on a network behind ${peer.name}, add the network here. This server accepts that traffic as soon as you save; the device needs no change.`,
                 suggest: problem.suggest,
+                saved: `${peer.name} saved: this server now accepts traffic from that network. The “${PROBLEM[problem.kind].label}” card ${clearsLater(problem)}`,
               }
             : undefined,
         })
@@ -317,7 +334,7 @@ function FixButton({ problem }: { problem: Problem }) {
 
 /** "Today 11:58:40 PM", or "Tue, Dec 15 04:26:55 AM" further back */
 function EvidenceRow({ e }: { e: ConnEvent }) {
-  const k = isHarmless(e) ? { ...KIND.disconnected, label: "Dropped" } : KIND[e.kind]
+  const k = isHarmless(e) ? HARMLESS : KIND[e.kind]
   const n = attempts(e)
   const day = dayLabel(e.at)
   return (
@@ -339,17 +356,16 @@ function EvidenceRow({ e }: { e: ConnEvent }) {
 /** How many evidence rows a card shows before pointing at the log. */
 const EVIDENCE_SHOWN = 5
 
-/** The id of a problem's card, so the peer summary can point at it. */
-const problemId = (p: Problem) => `problem-${p.key.replace(/[^a-z0-9]+/gi, "-")}`
-
 function ProblemCard({ problem, onOpenLog }: { problem: Problem; onOpenLog: () => void }) {
   const [open, setOpen] = React.useState(false)
   const id = React.useId()
   const k = PROBLEM[problem.kind]
   const act = actionable(problem)
   const more = problem.events.length - EVIDENCE_SHOWN
+  // one row says no more than the evidence line: go straight to the log instead
+  const single = problem.events.length < 2
   return (
-    <li id={problemId(problem)} tabIndex={-1} className="grid gap-2 rounded-xl bg-raised p-3 text-sm outline-none">
+    <li className="grid gap-2 rounded-xl bg-raised p-3 text-sm">
       <div className="grid gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,1fr)_auto]">
         <div className="grid min-w-0 gap-1">
           <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
@@ -366,22 +382,31 @@ function ProblemCard({ problem, onOpenLog }: { problem: Problem; onOpenLog: () =
           </p>
           <p className="font-medium text-pretty">{problem.fix}.</p>
           <p className="leading-relaxed text-pretty text-muted-foreground">{problem.cause}</p>
-          <p className="text-xs text-muted-foreground tabular-nums">{problem.evidence}</p>
+          <p className="text-xs text-muted-foreground tabular-nums">
+            {problem.evidence}. {problem.clears}
+          </p>
         </div>
         <div className="flex flex-wrap items-start gap-2">
           <FixButton problem={problem} />
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-11 sm:h-8"
-            aria-expanded={open}
-            aria-controls={id}
-            onClick={() => setOpen((o) => !o)}
-          >
-            Evidence
-            <span className="sr-only"> for {problem.title}</span>
-            <ChevronDownIcon className={cn("transition-transform", open && "rotate-180")} />
-          </Button>
+          {single ? (
+            <Button size="sm" variant="outline" className="h-11 sm:h-8" onClick={onOpenLog}>
+              Show in the log
+              <span className="sr-only"> for {problem.title}</span>
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-11 sm:h-8"
+              aria-expanded={open}
+              aria-controls={id}
+              onClick={() => setOpen((o) => !o)}
+            >
+              Evidence
+              <span className="sr-only"> for {problem.title}</span>
+              <ChevronDownIcon className={cn("transition-transform", open && "rotate-180")} />
+            </Button>
+          )}
         </div>
       </div>
       {open && (
@@ -418,7 +443,7 @@ function ProblemGroup({
   if (!problems.length) return null
   const shown = all ? problems : problems.slice(0, PROBLEMS_SHOWN)
   return (
-    <section aria-labelledby={id} className="grid gap-2 px-6">
+    <section aria-labelledby={id} className="grid gap-2 px-3 sm:px-6">
       <h3 id={id} className="text-sm font-semibold">
         {title} <span className="font-normal text-muted-foreground tabular-nums">{problems.length}</span>
       </h3>
@@ -442,9 +467,11 @@ function StatusLine({ log, diagnose, onHarmless }: { log: ConnLog; diagnose: Dia
   const recent = log.events.filter((e) => e.at >= since)
   const harmless = recent.filter((e) => e.kind === "rejected" && ignorable(e, diagnose)).length
   const connects = recent.filter((e) => e.kind === "connected").length
+  const moves = recent.filter((e) => e.kind === "roamed").length
   return (
     <p className="text-sm text-muted-foreground">
-      Last 24 hours: {plural(connects, "connection")}
+      Last 24 hours: {plural(connects, "new connection")}
+      {moves > 0 && `, ${plural(moves, "address change")}`}
       {harmless > 0 && (
         <>
           {", "}
@@ -514,25 +541,9 @@ function PeerSummary({
   let text: string
   let action: React.ReactNode = null
   if (problem) {
-    // the card above already explains it: say which, and offer the way there, rather than repeat it
-    text = `${lead}. ${problem.fix}: see “${PROBLEM[problem.kind].label}” under open problems.`
-    action = (
-      <>
-        <FixButton problem={problem} />
-        <Button
-          size="sm"
-          variant="outline"
-          className="h-11 sm:h-8"
-          onClick={() => {
-            const card = document.getElementById(problemId(problem))
-            card?.scrollIntoView({ block: "center" })
-            card?.focus({ preventScroll: true })
-          }}
-        >
-          Go to the problem
-        </Button>
-      </>
-    )
+    // the same fix as its card, so there is one answer and nothing to go and find
+    text = `${lead}. ${problem.fix}. ${problem.clears}`
+    action = <FixButton problem={problem} />
   } else if (own.length) {
     const last = own[0]
     const n = sum(own)
@@ -544,7 +555,7 @@ function PeerSummary({
         : `${lead}, but WireGuard refused it ${times}.${last.reason ? ` ${REFUSAL[last.reason]}.` : ""}`
     if (filter !== "refused")
       action = (
-        <Button size="sm" variant="outline" onClick={onShowOwn}>
+        <Button size="sm" variant="outline" className="h-11 sm:h-8" onClick={onShowOwn}>
           <ShieldXIcon /> Show its refusals
         </Button>
       )
@@ -555,7 +566,7 @@ function PeerSummary({
       : `Not connected, and this server refused ${plural(sum(near), "handshake")} from the address it uses (${host})${lastly(near)}: probably this device with an old key.`
     if (filter !== "refused")
       action = (
-        <Button size="sm" variant="outline" onClick={onShowOwn}>
+        <Button size="sm" variant="outline" className="h-11 sm:h-8" onClick={onShowOwn}>
           <ShieldXIcon /> Show them
         </Button>
       )
@@ -567,7 +578,7 @@ function PeerSummary({
   } else if (unknown > 0) {
     text = `Not connected, and this network refused ${plural(unknown, "attempt")} from clients that look misconfigured${lastly(strangers)}. If one of them is this device, its config has the wrong keys: re-import it.`
     action = (
-      <Button size="sm" variant="outline" onClick={onShowUnknown}>
+      <Button size="sm" variant="outline" className="h-11 sm:h-8" onClick={onShowUnknown}>
         <ShieldXIcon /> Show all refusals
       </Button>
     )
@@ -581,10 +592,11 @@ function PeerSummary({
   return (
     <div className="flex flex-wrap items-start gap-x-4 gap-y-2 rounded-xl bg-raised p-3 text-sm">
       <div className="grid min-w-60 flex-1 gap-1">
-        <span className="flex items-center gap-2 font-medium">
+        {/* on a phone the state goes under the name rather than squeezing it */}
+        <span className="flex flex-wrap items-center gap-x-2 font-medium">
           <StatusDot tone={st.tone} />
           {peer.name}
-          <span className={cn("font-normal", toneText[st.tone])}>
+          <span className={cn("basis-full pl-[18px] font-normal sm:basis-auto sm:pl-0", toneText[st.tone])}>
             {st.label}
             {seen && <span className="text-muted-foreground"> · {seen}</span>}
           </span>
@@ -593,9 +605,12 @@ function PeerSummary({
       </div>
       <div className="flex gap-2">
         {action}
-        <Button size="sm" variant="ghost" onClick={() => dialogs.open({ peer })}>
-          <PencilIcon /> Edit peer
-        </Button>
+        {/* a fix that is itself Edit peer needs no second button for it */}
+        {problem?.action !== "edit" && (
+          <Button size="sm" variant="ghost" className="h-11 sm:h-8" onClick={() => dialogs.open({ peer })}>
+            <PencilIcon /> Edit peer
+          </Button>
+        )}
       </div>
     </div>
   )
@@ -620,11 +635,12 @@ function EventRow({
   const { e, start } = item
   const verdict = diagnose(e)
   const k = start
-    ? { ...KIND.disconnected, label: `Online ${span(e.at - start.at)}` }
+    ? // a finished session: it worked, so a muted check rather than the went-quiet sign
+      { ...KIND.connected, label: `Online ${span(e.at - start.at)}`, className: "text-muted-foreground" }
     : isHarmless(e)
-      ? { ...KIND.disconnected, label: "Dropped" }
+      ? HARMLESS
       : verdict?.kind === "scan"
-        ? { ...KIND.disconnected, label: "Scan", icon: RadarIcon }
+        ? { ...HARMLESS, icon: RadarIcon }
         : KIND[e.kind]
   const peer = e.peer_id ? state.peers.find((p) => p.id === e.peer_id) : undefined
   const network = state.networks.length > 1 ? state.networks.find((n) => n.id === e.network_id) : undefined
@@ -767,7 +783,13 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
       focusing = true
       requestAnimationFrame(() => {
         focusing = false
-        ;(from?.isConnected ? from : filters.current?.querySelector<HTMLElement>("[data-state=on]"))?.focus()
+        const el = from?.isConnected ? from : filters.current?.querySelector<HTMLElement>("[data-state=on]")
+        if (!el) return
+        el.focus({ preventScroll: true })
+        // the sticky header would hide something scrolled only just into view
+        const r = el.getBoundingClientRect()
+        const header = document.querySelector("header")?.getBoundingClientRect().bottom ?? 0
+        if (r.top < header + 8 || r.bottom > window.innerHeight) el.scrollIntoView({ block: "center" })
       })
     }
     window.addEventListener("popstate", sync)
@@ -825,6 +847,8 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
     setViewState(next)
     writeView(next, !opts.typing)
     setShown(PAGE)
+    // a new view of its own: Back no longer returns to where an earlier drill-down began
+    drillFrom.current = null
     setBack(null)
   }
   /** narrowing from a row or a summary: offer the way back, and bring the summary into view */
@@ -844,7 +868,7 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
   // the chosen filter is a solid fill, so it reads at a glance against the panel in both themes
   const option = cn(
     control,
-    "flex-none px-3 data-[state=on]:bg-foreground data-[state=on]:text-background dark:data-[state=on]:bg-foreground data-[state=on]:hover:bg-foreground/90 data-[state=on]:hover:text-background data-[state=on]:[&_.count]:text-background/75",
+    "flex-none px-3 max-sm:rounded-md max-sm:border-l data-[state=on]:bg-foreground data-[state=on]:text-background dark:data-[state=on]:bg-foreground data-[state=on]:hover:bg-foreground/90 data-[state=on]:hover:text-background data-[state=on]:[&_.count]:text-background/75",
   )
 
   return (
@@ -860,8 +884,12 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
         <StatusLine log={data} diagnose={diagnose} onHarmless={() => drill("harmless", "", { day: true })} />
       </CardHeader>
       <CardContent className="grid grid-cols-[minmax(0,1fr)] gap-3 px-0 sm:px-0">
-        <ProblemGroup title="Needs action" problems={acting} onOpenLog={(p) => drill(p.filter, p.search)} />
-        <ProblemGroup title="Worth knowing" problems={watching} onOpenLog={(p) => drill(p.filter, p.search)} />
+        {[
+          { title: "Needs action", problems: acting },
+          { title: "Worth knowing", problems: watching },
+        ].map((g) => (
+          <ProblemGroup key={g.title} {...g} onOpenLog={(p) => drill(p.filter, p.search)} />
+        ))}
         <div className="flex flex-wrap items-start gap-x-4 gap-y-2 px-6 pt-3">
           <div className="grid min-w-60 flex-1 gap-1">
             <h3 ref={logHeading} className="scroll-mt-[calc(var(--app-header,0px)+1rem)] leading-none font-semibold">
@@ -880,7 +908,9 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
                 </span>
               ) : (
                 <span className="tabular-nums">Updated {ago(updated, Math.floor(Date.now() / 1000))}.</span>
-              )}
+              )}{" "}
+              {/* the cards count attempts and the summary line the last day: say what these count */}
+              Filter counts are log rows {day ? "from the last 24 hours" : "in the whole log"}.
             </p>
           </div>
           <div className="flex gap-2">
@@ -930,8 +960,8 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
             value={filter}
             onValueChange={(v) => v && setView(v as Filter)}
             aria-label="Show"
-            // four filters are wider than a phone: scroll them rather than stretch the table
-            className="max-w-full overflow-x-auto [mask-image:linear-gradient(to_right,black_85%,transparent)] sm:[mask-image:none]"
+            // four filters are wider than a phone: two rows of separate buttons there, one joined row above
+            className="grid w-full grid-cols-2 gap-1.5 shadow-none sm:flex sm:w-fit sm:gap-0 sm:shadow-xs"
           >
             <ToggleGroupItem value="all" className={option}>
               All
@@ -1000,7 +1030,7 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
           </div>
         </div>
         {named.length === 1 && (
-          <div className="px-6">
+          <div className="px-3 sm:px-6">
             <PeerSummary
               peer={named[0]}
               status={status}
