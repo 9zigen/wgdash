@@ -3,6 +3,17 @@
 Release notes for wgdash. The dashboard shows a new version's section before you update, and the
 running version's section afterward.
 
+## v0.1.19
+
+- The Activity tab opens on **open problems**, one card per source, in two groups:
+  - **Needs action:** an **old config** at a peer's address (with **Show config**), a **deleted peer** whose device still has its tunnel, a peer sending from a **wrong source address** (with **Edit peer**), and any other problem this page has a fix for.
+  - **Worth knowing:** a peer that has **gone quiet**, a **misconfigured client** at an address no peer uses, and a peer whose **address keeps changing** (usually one config on two devices).
+- Each card leads with what to do ("Re-import the config on Pixel phone"), then why, then what it rests on ("1 refusal (4 attempts), latest 16h ago"). **Evidence** opens the rows behind it on the card, with a link to the full log below. Cards clear by themselves once the problem stops, so there is nothing to dismiss.
+- A peer that has gone quiet says why when the log knows: its last traffic came from an address it may not use, or its handshakes are being refused.
+- **Edit peer** from such a card opens straight on "LAN behind this peer", says which address the traffic came from, and offers to add its network (for example 192.168.88.0/24) in one click.
+- The title counts what needs fixing and what to watch ("1 to fix · 4 to watch"). The log below has its own heading, settings and Clear; searching for a peer points to its card.
+- After a peer's config or edit dialog closes, and after going back from a narrowed log, the keyboard is back where it was.
+
 ## v0.1.18
 
 - The chosen filter on the Activity tab stays a solid fill in dark mode and when you point at it (v0.1.17 lost it in dark mode). A red dot on **Refused** marks refusals in the last 24 hours.

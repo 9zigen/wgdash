@@ -7,6 +7,11 @@ import {
   CircleCheckIcon,
   CircleMinusIcon,
   PencilIcon,
+  KeyRoundIcon,
+  UserXIcon,
+  NetworkIcon,
+  CircleQuestionMarkIcon,
+  QrCodeIcon,
   RadarIcon,
   RotateCwIcon,
   SearchIcon,
@@ -23,7 +28,7 @@ import { usePeerDialogs } from "@/components/peer-dialog"
 import { peerState, seenText, StatusDot, toneText } from "@/components/peer-status"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -96,7 +101,10 @@ const isHarmless = (e: ConnEvent) =>
  *   for a while, behaves like a client too;
  * - "scan": one short burst from an address no peer uses, the usual internet background noise.
  */
-type Verdict = { kind: "near"; peer: Peer; text: string } | { kind: "gone" | "client" | "scan"; text: string }
+type Verdict =
+  | { kind: "near"; peer: Peer; text: string }
+  | { kind: "gone"; name: string; text: string }
+  | { kind: "client" | "scan"; text: string }
 
 /** Retrying for this long, at least three times, is how a WireGuard client behaves, not a probe. */
 const CLIENT_BURST = 15
@@ -135,6 +143,7 @@ function makeDiagnose(log: ConnLog, state: AppState, status?: Status) {
     if (typeof peer === "string")
       return {
         kind: "gone",
+        name: peer,
         text: `Probably ${peer}, which was removed from this server, or another device behind the same router: it still has a tunnel ${wrongKey}. Delete that tunnel on the device, or re-import a current config.`,
       }
     if (peer)
@@ -383,50 +392,446 @@ function LimitRow({ log }: { log: ConnLog }) {
 
 // ----------------------------------------------------------------------------- summaries
 
+// ----------------------------------------------------------------------------- open problems
+
+type ProblemKind = "old-config" | "deleted" | "client" | "source" | "quiet" | "flapping"
+/** "act": the admin can fix it; "watch": worth knowing, may need a look at the device */
+type Tone = "act" | "watch"
+
+/** One thing that needs a look, per source: a peer, a deleted peer, or an address no peer uses. */
+type Problem = {
+  key: string
+  kind: ProblemKind
+  title: string
+  /** what to do, first: the line someone scanning the cards reads */
+  fix: string
+  /** why the page thinks so */
+  cause: string
+  /** the counts and times it rests on */
+  evidence: string
+  /** the log rows behind it, newest first, shown on the card */
+  events: ConnEvent[]
+  last: number
+  /** the log view that holds the evidence */
+  filter: Filter
+  search: string
+  peer?: Peer
+  /** the fix this page can do itself */
+  action?: "config" | "edit"
+  /** for "edit": the address its traffic came from, which its networks should cover */
+  from?: string
+}
+
+const PROBLEM: Record<ProblemKind, { label: string; tone: Tone; icon: LucideIcon }> = {
+  "old-config": { label: "Old config", tone: "act", icon: KeyRoundIcon },
+  deleted: { label: "Deleted peer still trying", tone: "act", icon: UserXIcon },
+  source: { label: "Wrong source address", tone: "act", icon: NetworkIcon },
+  quiet: { label: "Gone quiet", tone: "watch", icon: CircleMinusIcon },
+  client: { label: "Misconfigured client", tone: "watch", icon: CircleQuestionMarkIcon },
+  flapping: { label: "Address keeps changing", tone: "watch", icon: ArrowRightLeftIcon },
+}
+
+/** Needs action: a kind the admin fixes, or any problem this page has a fix for. */
+const actionable = (p: Problem) => PROBLEM[p.kind].tone === "act" || !!p.action
+
+/** A peer with at least this many sessions, silent this many times its usual gap (and over a day), has gone quiet. */
+const QUIET_MIN_SESSIONS = 3
+const QUIET_FACTOR = 3
+/** This many address changes within an hour is one device fighting another for the peer. */
+const FLAP_CHANGES = 4
+const HOUR = 3600
+
+/** "1 refusal (4 attempts)", or just "4 attempts" when each row is one */
+function countText(evs: ConnEvent[]) {
+  const n = sum(evs)
+  return n === evs.length ? plural(n, "attempt") : `${plural(evs.length, "refusal")} (${plural(n, "attempt")})`
+}
+
+/** "a and b", "a, b and c" */
+const listText = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`)
+
+/** The usual LAN around an IPv4 address ("192.168.88.15" → "192.168.88.0/24"); none for IPv6. */
+function networkOf(ip: string) {
+  const m = /^(\d+)\.(\d+)\.(\d+)\.\d+$/.exec(ip)
+  return m ? `${m[1]}.${m[2]}.${m[3]}.0/24` : undefined
+}
+
+/** A refusal that proves the tunnel was up: data from the peer, dropped for its source address. */
+const provesSession = (e: ConnEvent) => e.kind === "rejected" && e.reason === "bad-source" && !!e.peer_id
+
 /**
- * What the last 24 hours held, with the parts worth a look as links to their filter. Every number
- * counts rows, as the filters do; attempts within them are said as such.
+ * The open problems, the fixable ones first. Everything clears by itself: a refusal after a day
+ * without new attempts (or, for an old config, once the peer connects again), a quiet peer when it
+ * connects, a flapping one after an hour without changes. The cards and the peer summary both
+ * read this.
  */
-function Digest({ log, diagnose, onFilter }: { log: ConnLog; diagnose: Diagnose; onFilter: (f: Filter) => void }) {
+function findProblems(log: ConnLog, state: AppState, status: Status | undefined, diagnose: Diagnose): Problem[] {
+  const now = Math.floor(Date.now() / 1000)
+  const byId = new Map(state.peers.map((p) => [p.id, p]))
+  const connectedAfter = (peerId: string, t: number) =>
+    log.events.some((e) => e.peer_id === peerId && e.kind === "connected" && e.at > t)
+  const out: Problem[] = []
+
+  // refusals worth a look in the last day, one problem per source; events are newest first
+  type Source = Omit<Problem, "evidence" | "last" | "filter" | "events">
+  const groups = new Map<string, { source: Source; evs: ConnEvent[] }>()
+  for (const e of log.events) {
+    if (e.kind !== "rejected" || e.at < now - DAY || ignorable(e, diagnose)) continue
+    const v = diagnose(e)
+    const host = hostOf(e.endpoint)
+    let source: Source
+    if (e.peer_id) {
+      const peer = byId.get(e.peer_id)
+      const title = peer?.name ?? e.peer ?? host
+      source =
+        e.reason === "bad-source" && e.from
+          ? {
+              key: `source:${e.peer_id}`,
+              kind: "source",
+              title,
+              peer,
+              search: title,
+              action: "edit",
+              from: e.from,
+              fix: `If ${e.from} is on a network behind ${title}, add that network to the peer`,
+              cause: `Its tunnel works, but it sent traffic from ${e.from}, which is not one of its allowed addresses, so WireGuard dropped it.`,
+            }
+          : {
+              key: `source:${e.peer_id}`,
+              kind: "source",
+              title,
+              peer,
+              search: title,
+              fix: "Check the peer",
+              cause: detail(e),
+            }
+    } else if (v?.kind === "near") {
+      const peer = v.peer
+      source = {
+        key: `near:${peer.id}`,
+        kind: "old-config",
+        title: peer.name,
+        peer,
+        search: peer.name,
+        action: "config",
+        fix: `Re-import the config on ${peer.name}`,
+        cause:
+          e.reason === "unknown-key"
+            ? "Handshakes from the address it uses are refused: they carry a key that is no longer a peer here. It is this device, or another one behind the same router."
+            : "Handshakes from the address it uses are refused: they are made for a different server key. It is this device, or another one behind the same router.",
+      }
+    } else if (v?.kind === "gone") {
+      source = {
+        key: `gone:${v.name}`,
+        kind: "deleted",
+        title: v.name,
+        search: host,
+        fix: `Delete the old tunnel on the device that was ${v.name}`,
+        cause: `${v.name} was removed from this server, but a device at its address (or behind the same router) still has its tunnel and keeps trying.`,
+      }
+    } else {
+      source = {
+        key: `host:${host}`,
+        kind: "client",
+        title: host,
+        search: host,
+        fix: "If you know this device, re-import its config; if not, there is nothing to do",
+        cause: v?.text ?? detail(e),
+      }
+    }
+    const g = groups.get(source.key)
+    if (g) g.evs.push(e)
+    else groups.set(source.key, { source, evs: [e] })
+  }
+  for (const { source, evs } of groups.values()) {
+    const last = evs[0].at
+    // an old config is fixed once the peer makes a fresh connection after the last refusal
+    if (source.kind === "old-config" && source.peer && connectedAfter(source.peer.id, last)) continue
+    const first = Math.min(...evs.map((e) => e.first ?? e.at))
+    out.push({
+      ...source,
+      filter: "refused",
+      last,
+      events: evs,
+      evidence: `${countText(evs)}${last - first >= 60 ? ` over ${span(last - first)}` : ""}, latest ${ago(last, now)}`,
+    })
+  }
+
+  for (const p of state.peers) {
+    if (!p.enabled) continue
+    const mine = log.events.filter((e) => e.peer_id === p.id && (e.kind !== "rejected" || provesSession(e)))
+    const handshake = status?.peers[p.public_key]?.handshake ?? 0
+    const online = handshake > 0 && now - handshake < 180
+
+    // gone quiet: silent far longer than its usual rhythm
+    const starts = mine
+      .filter((e) => e.kind === "connected")
+      .map((e) => e.at)
+      .sort((x, y) => x - y)
+    // a peer that already has a problem card is not quiet: that card says what it is doing
+    const covered = out.some((x) => x.peer?.id === p.id)
+    if (!online && !covered && starts.length >= QUIET_MIN_SESSIONS) {
+      const gaps = starts
+        .slice(1)
+        .map((t, i) => t - starts[i])
+        .sort((x, y) => x - y)
+      const usual = gaps[Math.floor(gaps.length / 2)]
+      const lastOk = Math.max(handshake, ...mine.map((e) => e.at))
+      const silent = now - lastOk
+      // its last real sign of life may say why it stopped (link-local noise proves the tunnel was
+      // up, but says nothing about what is wrong)
+      const lastSign = mine.find((e) => !isHarmless(e))
+      // handshakes refused since then: it is reaching the server with the wrong keys
+      const refusedSince = log.events.find((e) => {
+        if (e.kind !== "rejected" || e.at <= lastOk) return false
+        const v = diagnose(e)
+        return v?.kind === "near" && v.peer.id === p.id
+      })
+      if (silent > Math.max(DAY, QUIET_FACTOR * usual)) {
+        const base = {
+          key: `quiet:${p.id}`,
+          kind: "quiet" as const,
+          title: p.name,
+          peer: p,
+          filter: "all" as const,
+          search: p.name,
+          last: lastOk,
+          evidence: `usually every ${span(usual)}, nothing working for ${span(silent)}`,
+        }
+        if (refusedSince)
+          out.push({
+            ...base,
+            action: "config",
+            events: [refusedSince, ...mine.slice(0, 2)],
+            fix: `Re-import the config on ${p.name}`,
+            cause: `It still reaches the server, but its handshakes are refused, the latest ${ago(refusedSince.at, now)}: its config has old keys.`,
+          })
+        else if (lastSign && provesSession(lastSign) && lastSign.from)
+          out.push({
+            ...base,
+            action: "edit",
+            from: lastSign.from,
+            events: mine.slice(0, 3),
+            fix: `If ${lastSign.from} is on a network behind ${p.name}, add that network to the peer`,
+            cause: `Its last traffic, ${ago(lastSign.at, now)}, came from ${lastSign.from}, which is not one of its allowed addresses, so WireGuard dropped it.`,
+          })
+        else
+          out.push({
+            ...base,
+            events: mine.slice(0, 3),
+            fix: `Check that ${p.name} is on, online and has its tunnel switched on`,
+            cause: `It usually connects every ${span(usual)}, but nothing has come from it for ${span(silent)}.`,
+          })
+      }
+    }
+
+    // address keeps changing: two devices with one config, or a router with two internet links
+    const moves = mine.filter((e) => e.kind === "roamed")
+    if (moves.length && now - moves[0].at < HOUR) {
+      const burst = moves.filter((e) => e.at >= moves[0].at - HOUR)
+      if (burst.length >= FLAP_CHANGES) {
+        const hosts = [
+          ...new Set(
+            burst
+              .flatMap((e) => [e.endpoint, e.from])
+              .filter((x): x is string => !!x)
+              .map(hostOf),
+          ),
+        ]
+        out.push({
+          key: `flap:${p.id}`,
+          kind: "flapping",
+          title: p.name,
+          peer: p,
+          filter: "moved",
+          search: p.name,
+          last: moves[0].at,
+          events: burst,
+          fix: `Give each device that uses ${p.name}'s config its own peer`,
+          cause: `Its address keeps switching between ${listText(hosts.slice(0, 3))}: usually one config on two devices, which take the tunnel from each other, or a router with two internet links.`,
+          evidence: `${plural(burst.length, "change")} over ${span(moves[0].at - burst[burst.length - 1].at)}, the latest ${ago(moves[0].at, now)}`,
+        })
+      }
+    }
+  }
+
+  return out.sort((x, y) => Number(actionable(y)) - Number(actionable(x)) || y.last - x.last)
+}
+
+/** The fix this page can do itself; the others are on the device, and the card says so. */
+function FixButton({ problem }: { problem: Problem }) {
+  const dialogs = usePeerDialogs()
+  const { action, peer } = problem
+  if (!peer || !action) return null
+  const forPeer = <span className="sr-only"> for {peer.name}</span>
+  return action === "config" ? (
+    <Button size="sm" className="h-11 sm:h-8" onClick={() => dialogs.showConfig(peer.id)}>
+      <QrCodeIcon /> Show config{forPeer}
+    </Button>
+  ) : (
+    <Button
+      size="sm"
+      className="h-11 sm:h-8"
+      onClick={() =>
+        dialogs.open({
+          peer,
+          lan: problem.from
+            ? {
+                why: `Its traffic came from ${problem.from}, which none of its addresses or networks cover. If that address is on a network behind ${peer.name}, add the network here.`,
+                suggest: networkOf(problem.from),
+              }
+            : undefined,
+        })
+      }
+    >
+      <PencilIcon /> Edit peer{forPeer}
+    </Button>
+  )
+}
+
+/** "Today 11:58:40 PM", or "Tue, Dec 15 04:26:55 AM" further back */
+function EvidenceRow({ e }: { e: ConnEvent }) {
+  const k = isHarmless(e) ? { ...KIND.disconnected, label: "Dropped" } : KIND[e.kind]
+  const n = attempts(e)
+  const day = dayLabel(e.at)
+  return (
+    <li className="grid gap-x-3 sm:grid-cols-[auto_minmax(0,1fr)]">
+      <time dateTime={new Date(e.at * 1000).toISOString()} className="text-muted-foreground tabular-nums">
+        {/^(Today|Yesterday)/.test(day) ? day.split(",")[0] : day} {clock(e.at)}
+      </time>
+      <span className="[overflow-wrap:anywhere]">
+        <span className={cn("font-medium", k.className)}>{k.label}</span>
+        {n > 1 && ` · ${plural(n, isHarmless(e) ? "packet" : "attempt")}`}
+        {e.endpoint && <span className="font-mono text-muted-foreground"> · {e.endpoint}</span>}
+        {e.kind === "roamed" && e.from && <span className="text-muted-foreground"> (was {e.from})</span>}
+        {e.reason === "bad-source" && e.from && <span className="text-muted-foreground"> (sent from {e.from})</span>}
+      </span>
+    </li>
+  )
+}
+
+/** How many evidence rows a card shows before pointing at the log. */
+const EVIDENCE_SHOWN = 5
+
+/** The id of a problem's card, so the peer summary can point at it. */
+const problemId = (p: Problem) => `problem-${p.key.replace(/[^a-z0-9]+/gi, "-")}`
+
+function ProblemCard({ problem, onOpenLog }: { problem: Problem; onOpenLog: () => void }) {
+  const [open, setOpen] = React.useState(false)
+  const id = React.useId()
+  const k = PROBLEM[problem.kind]
+  const act = actionable(problem)
+  const more = problem.events.length - EVIDENCE_SHOWN
+  return (
+    <li id={problemId(problem)} tabIndex={-1} className="grid gap-2 rounded-xl bg-raised p-3 text-sm outline-none">
+      <div className="grid gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+        <div className="grid min-w-0 gap-1">
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+            <span
+              className={cn(
+                "inline-flex items-center gap-1 font-medium",
+                act ? "text-destructive-text" : "text-warning-text",
+              )}
+            >
+              <k.icon className="size-3.5 shrink-0" aria-hidden />
+              {k.label}
+            </span>
+            <span className="[overflow-wrap:anywhere] text-muted-foreground">{problem.title}</span>
+          </p>
+          <p className="font-medium text-pretty">{problem.fix}.</p>
+          <p className="leading-relaxed text-pretty text-muted-foreground">{problem.cause}</p>
+          <p className="text-xs text-muted-foreground tabular-nums">{problem.evidence}</p>
+        </div>
+        <div className="flex flex-wrap items-start gap-2">
+          <FixButton problem={problem} />
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-11 sm:h-8"
+            aria-expanded={open}
+            aria-controls={id}
+            onClick={() => setOpen((o) => !o)}
+          >
+            Evidence
+            <span className="sr-only"> for {problem.title}</span>
+            <ChevronDownIcon className={cn("transition-transform", open && "rotate-180")} />
+          </Button>
+        </div>
+      </div>
+      {open && (
+        <div id={id} className="grid gap-2 border-t border-foreground/10 pt-2 text-xs">
+          <ul className="grid gap-1">
+            {problem.events.slice(0, EVIDENCE_SHOWN).map((e, i) => (
+              <EvidenceRow key={`${e.at}-${i}`} e={e} />
+            ))}
+          </ul>
+          <Button size="sm" variant="ghost" className="h-11 justify-self-start px-2 sm:h-8" onClick={onOpenLog}>
+            {more > 0 ? `${more} more in the log` : "Open in the log"}
+            <span className="sr-only"> for {problem.title}</span>
+          </Button>
+        </div>
+      )}
+    </li>
+  )
+}
+
+/** How many open problems to show before "Show N more". */
+const PROBLEMS_SHOWN = 5
+
+function ProblemGroup({
+  title,
+  problems,
+  onOpenLog,
+}: {
+  title: string
+  problems: Problem[]
+  onOpenLog: (p: Problem) => void
+}) {
+  const [all, setAll] = React.useState(false)
+  const id = React.useId()
+  if (!problems.length) return null
+  const shown = all ? problems : problems.slice(0, PROBLEMS_SHOWN)
+  return (
+    <section aria-labelledby={id} className="grid gap-2 px-6">
+      <h3 id={id} className="text-sm font-semibold">
+        {title} <span className="font-normal text-muted-foreground tabular-nums">{problems.length}</span>
+      </h3>
+      <ul className="grid gap-2">
+        {shown.map((p) => (
+          <ProblemCard key={p.key} problem={p} onOpenLog={() => onOpenLog(p)} />
+        ))}
+      </ul>
+      {problems.length > shown.length && (
+        <Button size="sm" variant="ghost" className="h-11 justify-self-start sm:h-8" onClick={() => setAll(true)}>
+          Show {problems.length - shown.length} more
+        </Button>
+      )}
+    </section>
+  )
+}
+
+/** The line under the title: what the last day held besides the problems. */
+function StatusLine({ log, diagnose, onHarmless }: { log: ConnLog; diagnose: Diagnose; onHarmless: () => void }) {
   const since = Date.now() / 1000 - DAY
   const recent = log.events.filter((e) => e.at >= since)
-  const rejected = recent.filter((e) => e.kind === "rejected")
-  const refused = rejected.filter((e) => !ignorable(e, diagnose))
-  const harmless = rejected.length - refused.length
-  const moved = recent.filter((e) => e.kind === "roamed").length
+  const harmless = recent.filter((e) => e.kind === "rejected" && ignorable(e, diagnose)).length
   const connects = recent.filter((e) => e.kind === "connected").length
-  const link = "font-medium underline decoration-current/40 underline-offset-4 hover:decoration-current"
-  const parts: React.ReactNode[] = []
-  if (refused.length)
-    parts.push(
-      <button key="r" type="button" className={cn(link, "text-destructive-text")} onClick={() => onFilter("refused")}>
-        {plural(refused.length, "refusal")}
-        {sum(refused) > refused.length && ` (${sum(refused).toLocaleString()} attempts)`}
-      </button>,
-    )
-  else parts.push(<span key="r">{log.log_refused ? "nothing refused" : "refusals not logged"}</span>)
-  if (harmless)
-    parts.push(
-      <button key="h" type="button" className={cn(link, "text-muted-foreground")} onClick={() => onFilter("harmless")}>
-        {harmless.toLocaleString()} harmless
-      </button>,
-    )
-  if (moved)
-    parts.push(
-      <button key="m" type="button" className={link} onClick={() => onFilter("moved")}>
-        {plural(moved, "address change")}
-      </button>,
-    )
-  parts.push(<span key="c">{plural(connects, "connection")}</span>)
   return (
-    <p className="text-sm text-foreground">
-      <span className="text-muted-foreground">Last 24 hours: </span>
-      {parts.map((p, i) => (
-        <React.Fragment key={i}>
-          {i > 0 && <span className="text-muted-foreground"> · </span>}
-          {p}
-        </React.Fragment>
-      ))}
+    <p className="text-sm text-muted-foreground">
+      Last 24 hours: {plural(connects, "connection")}
+      {harmless > 0 && (
+        <>
+          {", "}
+          <button
+            type="button"
+            className="-my-2 rounded-sm py-2 underline decoration-current/40 decoration-dotted underline-offset-4 outline-none hover:decoration-solid focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={onHarmless}
+          >
+            {plural(harmless, "harmless refusal")}
+          </button>
+        </>
+      )}
+      {!log.log_refused && ", refused handshakes not logged"}
     </p>
   )
 }
@@ -442,6 +847,7 @@ function PeerSummary({
   log,
   filter,
   diagnose,
+  problem,
   onShowOwn,
   onShowUnknown,
 }: {
@@ -450,6 +856,8 @@ function PeerSummary({
   log: ConnLog
   filter: Filter
   diagnose: Diagnose
+  /** this peer's open problem, if it has one: the summary then says the same as its card */
+  problem?: Problem
   /** the Refused view of this search, which includes refusals from the peer's address */
   onShowOwn: () => void
   onShowUnknown: () => void
@@ -479,7 +887,27 @@ function PeerSummary({
 
   let text: string
   let action: React.ReactNode = null
-  if (own.length) {
+  if (problem) {
+    // the card above already explains it: say which, and offer the way there, rather than repeat it
+    text = `${lead}. ${problem.fix}: see “${PROBLEM[problem.kind].label}” under open problems.`
+    action = (
+      <>
+        <FixButton problem={problem} />
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-11 sm:h-8"
+          onClick={() => {
+            const card = document.getElementById(problemId(problem))
+            card?.scrollIntoView({ block: "center" })
+            card?.focus({ preventScroll: true })
+          }}
+        >
+          Go to the problem
+        </Button>
+      </>
+    )
+  } else if (own.length) {
     const last = own[0]
     const n = sum(own)
     const times =
@@ -693,17 +1121,28 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
   }, [back])
   const [shown, setShown] = React.useState(PAGE)
   const [settingsOpen, setSettingsOpen] = React.useState(false)
-  const card = React.useRef<HTMLDivElement>(null)
+  const logHeading = React.useRef<HTMLHeadingElement>(null)
+  /** what had the keyboard when the log was narrowed, for Back to return to */
+  const drillFrom = React.useRef<HTMLElement | null>(null)
   // Back, Forward and an edited address change the hash: show what it says
   React.useEffect(() => {
+    // Back fires popstate and then hashchange: decide focus once, so the second cannot undo it
+    let focusing = false
     const sync = () => {
       if (location.hash.slice(1).split("?")[0] !== "activity") return
       setViewState(readView())
       setShown(PAGE)
       setBack(null)
-      // the button pressed is gone: put the keyboard on the chosen filter
-      if (document.activeElement === document.body || !document.activeElement?.isConnected)
-        requestAnimationFrame(() => filters.current?.querySelector<HTMLElement>("[data-state=on]")?.focus())
+      if (focusing) return
+      // back where the drill-down started, if that is still there; else on the chosen filter
+      const from = drillFrom.current
+      drillFrom.current = null
+      if (!from && document.activeElement !== document.body && document.activeElement?.isConnected) return
+      focusing = true
+      requestAnimationFrame(() => {
+        focusing = false
+        ;(from?.isConnected ? from : filters.current?.querySelector<HTMLElement>("[data-state=on]"))?.focus()
+      })
     }
     window.addEventListener("popstate", sync)
     window.addEventListener("hashchange", sync)
@@ -733,6 +1172,9 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
 
   const data = log.data
   const diagnose = makeDiagnose(data, state, status)
+  const problems = findProblems(data, state, status, diagnose)
+  const acting = problems.filter(actionable)
+  const watching = problems.filter((p) => !actionable(p))
   const netName = (id?: string) => state.networks.find((n) => n.id === id)?.name ?? ""
   const q = query.trim().toLowerCase()
   const named = q ? state.peers.filter((p) => p.name.toLowerCase().includes(q)) : []
@@ -760,13 +1202,16 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
     setBack(null)
   }
   /** narrowing from a row or a summary: offer the way back, and bring the summary into view */
-  const drill = (f: Filter, text: string) => {
-    const next = { filter: f, query: text, day }
+  const drill = (f: Filter, text: string, opts: { day?: boolean } = {}) => {
+    const next = { filter: f, query: text, day: opts.day ?? day }
+    drillFrom.current = document.activeElement as HTMLElement | null
     setViewState(next)
     setShown(PAGE)
     // the way back is the history entry this adds, so the chip and the browser's Back agree
     setBack(writeView(next, true) ? view : null)
-    if ((card.current?.getBoundingClientRect().top ?? 0) < 0) card.current?.scrollIntoView({ block: "start" })
+    // the result is the log: bring its heading into view unless it already is
+    const top = logHeading.current?.getBoundingClientRect().top ?? 0
+    if (top < 0 || top > window.innerHeight * 0.6) logHeading.current?.scrollIntoView({ block: "start" })
   }
   const updated = Math.floor(log.dataUpdatedAt / 1000)
   const control = "h-11 sm:h-8"
@@ -777,64 +1222,79 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
   )
 
   return (
-    <Card ref={card} tone="stone" className="scroll-mt-[calc(var(--app-header,0px)+1rem)] gap-0 pb-0">
-      <CardHeader className="flex flex-row flex-wrap items-start gap-x-4 gap-y-3 pb-4">
-        <div className="grid min-w-60 flex-1 gap-1.5">
-          <CardTitle>Connection log</CardTitle>
-          <Digest log={data} diagnose={diagnose} onFilter={(f) => setView(f, "", { day: true })} />
-          <CardDescription className="text-xs">
-            {/* the settings recap is under Log settings too; a phone keeps only the freshness */}
-            <span className="hidden sm:inline">
-              Checked every 10 seconds. Keeps the newest {data.limit.toLocaleString()} events.{" "}
-              {data.log_refused ? "Refused handshakes are logged." : "Refused handshakes are not logged."}{" "}
-            </span>
-            {log.isError ? (
-              <span className="text-warning-text">
-                Could not refresh: {log.error?.message}. Showing the log from{" "}
-                {ago(updated, Math.floor(Date.now() / 1000))}.
-              </span>
-            ) : (
-              <span className="tabular-nums">Updated {ago(updated, Math.floor(Date.now() / 1000))}.</span>
-            )}
-          </CardDescription>
-        </div>
-        <div className="flex gap-2">
-          <Button
-            variant="ghost"
-            aria-expanded={settingsOpen}
-            aria-controls="connlog-settings"
-            onClick={() => setSettingsOpen((o) => !o)}
-          >
-            <SlidersHorizontalIcon /> Log settings
-            <ChevronDownIcon className={cn("transition-transform", settingsOpen && "rotate-180")} />
-          </Button>
-          <Button
-            variant="ghost"
-            className="text-muted-foreground"
-            disabled={clear.isPending || data.events.length === 0}
-            onClick={async () => {
-              if (
-                await confirm({
-                  title: "Clear the connection log?",
-                  description: "Every recorded event is deleted. New events keep being recorded.",
-                  confirm: "Clear log",
-                  destructive: true,
-                })
-              )
-                clear.mutate(undefined, { onError: (e) => toast.error(e.message) })
-            }}
-          >
-            <Trash2Icon /> Clear
-          </Button>
-        </div>
+    <Card tone="stone" className="gap-0 pb-0">
+      <CardHeader className="grid gap-1.5 pb-4">
+        <CardTitle className={cn(acting.length && "text-destructive-text")}>
+          {acting.length
+            ? `${acting.length} to fix${watching.length ? ` · ${watching.length} to watch` : ""}`
+            : watching.length
+              ? `Nothing to fix · ${watching.length} to watch`
+              : "No open problems"}
+        </CardTitle>
+        <StatusLine log={data} diagnose={diagnose} onHarmless={() => drill("harmless", "", { day: true })} />
       </CardHeader>
       <CardContent className="grid grid-cols-[minmax(0,1fr)] gap-3 px-0 sm:px-0">
+        <ProblemGroup title="Needs action" problems={acting} onOpenLog={(p) => drill(p.filter, p.search)} />
+        <ProblemGroup title="Worth knowing" problems={watching} onOpenLog={(p) => drill(p.filter, p.search)} />
+        <div className="flex flex-wrap items-start gap-x-4 gap-y-2 px-6 pt-3">
+          <div className="grid min-w-60 flex-1 gap-1">
+            <h3 ref={logHeading} className="scroll-mt-[calc(var(--app-header,0px)+1rem)] leading-none font-semibold">
+              Connection log
+            </h3>
+            <p className="text-xs text-muted-foreground">
+              {/* the settings recap is under Log settings too; a phone keeps only the freshness */}
+              <span className="hidden sm:inline">
+                Checked every 10 seconds. Keeps the newest {data.limit.toLocaleString()} events.{" "}
+                {data.log_refused ? "Refused handshakes are logged." : "Refused handshakes are not logged."}{" "}
+              </span>
+              {log.isError ? (
+                <span className="text-warning-text">
+                  Could not refresh: {log.error?.message}. Showing the log from{" "}
+                  {ago(updated, Math.floor(Date.now() / 1000))}.
+                </span>
+              ) : (
+                <span className="tabular-nums">Updated {ago(updated, Math.floor(Date.now() / 1000))}.</span>
+              )}
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <Button
+              variant="ghost"
+              className="h-11 sm:h-9"
+              aria-expanded={settingsOpen}
+              aria-controls="connlog-settings"
+              onClick={() => setSettingsOpen((o) => !o)}
+            >
+              <SlidersHorizontalIcon /> Log settings
+              <ChevronDownIcon className={cn("transition-transform", settingsOpen && "rotate-180")} />
+            </Button>
+            <Button
+              variant="ghost"
+              className="h-11 text-muted-foreground sm:h-9"
+              disabled={clear.isPending || data.events.length === 0}
+              onClick={async () => {
+                if (
+                  await confirm({
+                    title: "Clear the connection log?",
+                    description: "Every recorded event is deleted. New events keep being recorded.",
+                    confirm: "Clear log",
+                    destructive: true,
+                  })
+                )
+                  clear.mutate(undefined, { onError: (e) => toast.error(e.message) })
+              }}
+            >
+              <Trash2Icon /> Clear
+            </Button>
+          </div>
+        </div>
         {settingsOpen && (
           <div id="connlog-settings" className="grid gap-3 px-6 pb-1">
             <RefusedSwitch log={data} />
             <LimitRow key={data.limit} log={data} />
           </div>
         )}
+
         <div className="flex flex-wrap items-center gap-2 px-6">
           <ToggleGroup
             ref={filters}
@@ -853,7 +1313,7 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
             <ToggleGroupItem
               value="refused"
               className={option}
-              aria-label={`Refused, ${plural(refusedRows.length, "row")}${refusedRecently ? ", some in the last 24 hours" : ""}`}
+              aria-label={`Refused, ${plural(refusedRows.length, "row")} in the log${refusedRecently ? ", some in the last 24 hours" : ""}`}
             >
               Refused
               {refusedRecently && <span aria-hidden className="size-1.5 rounded-full bg-destructive" />}
@@ -864,14 +1324,18 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
             <ToggleGroupItem
               value="harmless"
               className={option}
-              aria-label={`Harmless, ${plural(harmlessRows, "row")}`}
+              aria-label={`Harmless, ${plural(harmlessRows, "row")} in the log`}
             >
               Harmless
               {harmlessRows > 0 && (
                 <span className="count text-muted-foreground tabular-nums">{harmlessRows.toLocaleString()}</span>
               )}
             </ToggleGroupItem>
-            <ToggleGroupItem value="moved" className={option} aria-label={`New address, ${plural(movedRows, "row")}`}>
+            <ToggleGroupItem
+              value="moved"
+              className={option}
+              aria-label={`New address, ${plural(movedRows, "row")} in the log`}
+            >
               New address
               {movedRows > 0 && <span className="count text-muted-foreground tabular-nums">{movedRows}</span>}
             </ToggleGroupItem>
@@ -917,6 +1381,7 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
               log={data}
               filter={filter}
               diagnose={diagnose}
+              problem={problems.find((p) => p.peer?.id === named[0].id)}
               onShowOwn={() => drill("refused", query)}
               onShowUnknown={() => drill("refused", "")}
             />
@@ -948,7 +1413,7 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
             <table className="w-full caption-bottom text-sm sm:table-fixed">
               <caption className="sr-only">Connection log, newest first, grouped by day</caption>
               {/* no row border: a translucent line under sticky headings lets rows show through */}
-              <TableHeader className="[&_tr]:border-b-0">
+              <TableHeader className="hidden sm:table-header-group [&_tr]:border-b-0">
                 <TableRow className="hover:bg-transparent">
                   <TableHead className="sticky top-[var(--app-header,0px)] z-10 hidden w-28 bg-tint-stone pl-6 sm:table-cell">
                     Time
@@ -975,7 +1440,7 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
                           <TableHead
                             colSpan={4}
                             scope="colgroup"
-                            className="sticky top-[calc(var(--app-header,0px)+2.5rem)] z-10 h-8 bg-tint-stone pl-6 text-xs font-semibold text-foreground/80 shadow-[inset_0_0_0_100vmax_var(--color-sunk)]"
+                            className="sticky top-[var(--app-header,0px)] z-10 h-8 bg-tint-stone pl-6 text-xs font-semibold text-foreground/80 shadow-[inset_0_0_0_100vmax_var(--color-sunk)] sm:top-[calc(var(--app-header,0px)+2.5rem)]"
                           >
                             {day}
                           </TableHead>

@@ -48,7 +48,12 @@ const MikroTikExport = React.lazy(() =>
 
 // ----------------------------------------------------------------------------- context
 
-type OpenOpts = { peer?: Peer; template?: PeerTemplateId; networkId?: string }
+/**
+ * lan: open on the "LAN behind this peer" field, for a peer whose traffic came from an address
+ * outside its allowed ones; why says so, and suggest is the network to offer adding.
+ */
+type LanHint = { why: string; suggest?: string }
+type OpenOpts = { peer?: Peer; template?: PeerTemplateId; networkId?: string; lan?: LanHint }
 type Ctx = { open: (o?: OpenOpts) => void; showConfig: (peerId: string) => void }
 const PeerDialogContext = React.createContext<Ctx>({ open: () => {}, showConfig: () => {} })
 export const usePeerDialogs = () => React.useContext(PeerDialogContext)
@@ -56,7 +61,31 @@ export const usePeerDialogs = () => React.useContext(PeerDialogContext)
 export function PeerDialogProvider({ state, children }: { state: AppState; children: React.ReactNode }) {
   const [editing, setEditing] = React.useState<OpenOpts | null>(null)
   const [conf, setConf] = React.useState<string | null>(null)
-  const ctx = React.useMemo<Ctx>(() => ({ open: (o = {}) => setEditing(o), showConfig: setConf }), [])
+  // these dialogs open from anywhere, not from a Radix trigger, so closing has nothing to return
+  // focus to: remember what had it, and give it back
+  const opener = React.useRef<HTMLElement | null>(null)
+  const handover = React.useRef(false)
+  const remember = () => {
+    if (!opener.current) opener.current = document.activeElement as HTMLElement | null
+  }
+  const restore = () => {
+    const el = opener.current
+    opener.current = null
+    if (el?.isConnected) requestAnimationFrame(() => el.focus())
+  }
+  const ctx = React.useMemo<Ctx>(
+    () => ({
+      open: (o = {}) => {
+        remember()
+        setEditing(o)
+      },
+      showConfig: (id) => {
+        remember()
+        setConf(id)
+      },
+    }),
+    [],
+  )
   return (
     <PeerDialogContext.Provider value={ctx}>
       {children}
@@ -65,12 +94,27 @@ export function PeerDialogProvider({ state, children }: { state: AppState; child
           key={editing.peer?.id ?? "new"}
           state={state}
           opts={editing}
-          onClose={() => setEditing(null)}
-          onCreated={(id) => setConf(id)}
+          onClose={() => {
+            setEditing(null)
+            // a new peer hands over to its config dialog, which gives focus back when it closes
+            if (!handover.current) restore()
+            handover.current = false
+          }}
+          onCreated={(id) => {
+            handover.current = true
+            setConf(id)
+          }}
         />
       )}
       {conf && (
-        <ConfigDialog peer={state.peers.find((p) => p.id === conf)} state={state} onClose={() => setConf(null)} />
+        <ConfigDialog
+          peer={state.peers.find((p) => p.id === conf)}
+          state={state}
+          onClose={() => {
+            setConf(null)
+            restore()
+          }}
+        />
       )}
     </PeerDialogContext.Provider>
   )
@@ -221,7 +265,12 @@ function PeerDialog({
     peer
       ? !peer.routed_subnets.length && !peer.public_prefixes.length && !peer.public_ipv4
       : t?.id === "device" || t?.id === "server"
-  const [more, setMore] = React.useState(() => !simpleRole(initialTemplate))
+  const [more, setMore] = React.useState(() => !!opts.lan || !simpleRole(initialTemplate))
+  const lanRef = React.useRef<HTMLTextAreaElement>(null)
+  // opened to fix a peer's networks: go straight to that field
+  React.useEffect(() => {
+    if (opts.lan) requestAnimationFrame(() => lanRef.current?.focus())
+  }, [opts.lan])
 
   const close = async () => {
     if (
@@ -293,8 +342,9 @@ function PeerDialog({
     {
       success: peer ? "Peer saved" : "Peer created",
       onSuccess: (r) => {
-        onClose()
+        // hand over to the config dialog first, so closing this one knows not to return focus
         if (!peer && r.id) onCreated(r.id)
+        onClose()
       },
     },
   )
@@ -362,7 +412,23 @@ function PeerDialog({
       title="LAN behind this peer"
       description="For routers and site gateways: subnets the VPS routes to this peer and shares with every peer that can reach it."
     >
+      {opts.lan && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-warning/10 p-2 text-xs text-warning-text">
+          <span className="min-w-48 flex-1">{opts.lan.why}</span>
+          {opts.lan.suggest && !lanSubnets.includes(opts.lan.suggest) && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => set("routed_subnets", [...lanSubnets, opts.lan!.suggest!].join(", "))}
+            >
+              Add {opts.lan.suggest}
+            </Button>
+          )}
+        </div>
+      )}
       <Textarea
+        ref={lanRef}
         aria-labelledby="peer-lan-title"
         className="min-h-12 font-mono text-xs"
         value={f.routed_subnets}
