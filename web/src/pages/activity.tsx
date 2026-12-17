@@ -256,16 +256,17 @@ function readView(): { filter: Filter; query: string } {
 }
 
 /** A new history entry for each deliberate change, so Back undoes it; typing replaces the entry. */
-function writeView(filter: Filter, query: string, push: boolean) {
+function writeView(filter: Filter, query: string, push: boolean): boolean {
   const p = new URLSearchParams()
   if (filter !== "all") p.set("f", filter)
   if (query) p.set("q", query)
   const tab = location.hash.slice(1).split("?")[0] || "activity"
   const s = p.toString()
   const url = `#${tab}${s ? `?${s}` : ""}`
-  if (url === location.hash) return
+  if (url === location.hash) return false
   if (push) history.pushState(null, "", url)
   else history.replaceState(history.state, "", url)
+  return push
 }
 
 // ----------------------------------------------------------------------------- settings
@@ -439,19 +440,23 @@ function PeerSummary({
   const st = peerState(peer, status)
   const seen = seenText(peer, status)
   const on = st.tone === "on"
-  const since = Date.now() / 1000 - DAY
-  const recent = log.events.filter((e) => e.kind === "rejected" && e.at >= since)
-  const harmless = sum(recent.filter((e) => e.peer_id === peer.id && isHarmless(e)))
-  const refused = recent.filter((e) => !isHarmless(e))
+  // the whole kept log, like the list below it: a peer that last tried days ago still has an answer
+  const now = Math.floor(Date.now() / 1000)
+  const rejected = log.events.filter((e) => e.kind === "rejected")
+  const harmless = sum(rejected.filter((e) => e.peer_id === peer.id && isHarmless(e)))
+  const refused = rejected.filter((e) => !isHarmless(e))
+  /** ", most recently 3d ago" (events are newest first) */
+  const lastly = (evs: ConnEvent[]) => `, most recently ${ago(evs[0].at, now)}`
   const own = refused.filter((e) => e.peer_id === peer.id)
   const near = refused.filter((e) => {
     const v = diagnose(e)
     return v?.kind === "near" && v.peer.id === peer.id
   })
   // unknown clients only: not scans, and not refusals the page already puts on another peer
-  const unknown = sum(
-    refused.filter((e) => !e.peer_id && e.network_id === peer.network_id && diagnose(e)?.kind === "client"),
+  const strangers = refused.filter(
+    (e) => !e.peer_id && e.network_id === peer.network_id && diagnose(e)?.kind === "client",
   )
+  const unknown = sum(strangers)
   const lead = on ? "Connected now" : "Not connected"
 
   let text: string
@@ -462,8 +467,8 @@ function PeerSummary({
     const times = n === 1 ? "once" : n === 2 ? "twice" : `${n.toLocaleString()} times`
     text =
       last.reason === "bad-source" && last.from
-        ? `${lead}, but in the last 24 hours WireGuard dropped its traffic ${times}: it came from ${last.from}, which is not one of its allowed addresses. If that address is on a network behind this peer, add the subnet to the peer.`
-        : `${lead}, but in the last 24 hours WireGuard refused it ${times}.${last.reason ? ` ${REFUSAL[last.reason]}.` : ""}`
+        ? `${lead}, but WireGuard dropped its traffic ${times}${lastly(own)}: it came from ${last.from}, which is not one of its allowed addresses. If that address is on a network behind this peer, add the subnet to the peer.`
+        : `${lead}, but WireGuard refused it ${times}${lastly(own)}.${last.reason ? ` ${REFUSAL[last.reason]}.` : ""}`
     if (filter !== "refused")
       action = (
         <Button size="sm" variant="outline" onClick={onShowOwn}>
@@ -473,8 +478,8 @@ function PeerSummary({
   } else if (near.length) {
     const host = hostOf(near[0].endpoint)
     text = on
-      ? `Connected now, but this server refused ${plural(sum(near), "handshake")} from its address (${host}) in the last 24 hours: another device behind the same router, or a second copy of this config with an old key, is trying too.`
-      : `Not connected, and this server refused ${plural(sum(near), "handshake")} from the address it uses (${host}) in the last 24 hours: probably this device with an old key. Re-import its config.`
+      ? `Connected now, but this server refused ${plural(sum(near), "handshake")} from its address (${host})${lastly(near)}: another device behind the same router, or a second copy of this config with an old key, is trying too.`
+      : `Not connected, and this server refused ${plural(sum(near), "handshake")} from the address it uses (${host})${lastly(near)}: probably this device with an old key.`
     if (filter !== "refused")
       action = (
         <Button size="sm" variant="outline" onClick={onShowOwn}>
@@ -487,7 +492,7 @@ function PeerSummary({
     text =
       "Not connected. If it is trying, a wrong key shows up only as a refused handshake: turn on “Log refused handshakes” under Log settings to see those."
   } else if (unknown > 0) {
-    text = `Not connected, and this network refused ${plural(unknown, "attempt")} from unknown clients in the last 24 hours that look like misconfigured clients. If one of them is this device, its config has the wrong keys: re-import it.`
+    text = `Not connected, and this network refused ${plural(unknown, "attempt")} from clients that look misconfigured${lastly(strangers)}. If one of them is this device, its config has the wrong keys: re-import it.`
     action = (
       <Button size="sm" variant="outline" onClick={onShowUnknown}>
         <ShieldXIcon /> Show all refusals
@@ -495,7 +500,7 @@ function PeerSummary({
     )
   } else {
     text =
-      "Not connected, and no refused handshakes in the last 24 hours: the device is probably not reaching the server at all (wrong endpoint, port blocked, or offline)."
+      "Not connected, and no refused handshakes in the log: the device is probably not reaching the server at all (wrong endpoint, port blocked, or offline)."
   }
   if (harmless)
     text += ` WireGuard also dropped ${plural(harmless, "IPv6 link-local packet")} from it, which the device sends by itself. They are harmless; to stop them, turn off IPv6 on its WireGuard interface.`
@@ -555,43 +560,46 @@ function EventRow({
       {clock(e.at)}
     </time>
   )
+  // dotted underline: these filter the log, like the summary's links
   const searchButton =
-    "relative block max-w-full truncate rounded-sm text-left outline-none after:absolute after:-inset-2 after:content-[''] hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+    "relative block max-w-full truncate rounded-sm text-left underline decoration-current/30 decoration-dotted underline-offset-4 outline-none after:absolute after:-inset-2 after:content-[''] hover:decoration-solid focus-visible:ring-2 focus-visible:ring-ring"
+  const only = <span className="sr-only"> (show only this)</span>
+  const who = (
+    <>
+      {peer ? (
+        <button type="button" className={cn(searchButton, "font-medium")} onClick={() => onSearch(peer.name)}>
+          {peer.name}
+          {only}
+        </button>
+      ) : e.peer ? (
+        <span className="block truncate font-medium">
+          {e.peer} <span className="font-normal text-muted-foreground">(deleted)</span>
+        </span>
+      ) : (
+        <span className="block truncate text-muted-foreground">Unknown client</span>
+      )}
+      {verdict?.kind === "near" && (
+        <button
+          type="button"
+          className={cn(searchButton, "text-xs text-muted-foreground")}
+          onClick={() => onSearch(verdict.peer.name)}
+        >
+          at {verdict.peer.name}’s address
+          {only}
+        </button>
+      )}
+      {network && <span className="block truncate text-xs text-muted-foreground">{network.name}</span>}
+    </>
+  )
   return (
     <TableRow>
       <TableCell className="hidden pl-6 align-top whitespace-nowrap text-muted-foreground tabular-nums sm:table-cell">
         {time}
       </TableCell>
-      <TableCell className="pl-6 align-top sm:pl-2">
-        {peer ? (
-          <button
-            type="button"
-            className={cn(searchButton, "font-medium")}
-            aria-label={`Show only ${peer.name}`}
-            onClick={() => onSearch(peer.name)}
-          >
-            {peer.name}
-          </button>
-        ) : e.peer ? (
-          <span className="block truncate font-medium">
-            {e.peer} <span className="font-normal text-muted-foreground">(deleted)</span>
-          </span>
-        ) : (
-          <span className="block truncate text-muted-foreground">Unknown client</span>
-        )}
-        {verdict?.kind === "near" && (
-          <button
-            type="button"
-            className={cn(searchButton, "text-xs text-muted-foreground")}
-            aria-label={`Show only ${verdict.peer.name}`}
-            onClick={() => onSearch(verdict.peer.name)}
-          >
-            at {verdict.peer.name}’s address
-          </button>
-        )}
-        {network && <span className="block truncate text-xs text-muted-foreground">{network.name}</span>}
-      </TableCell>
-      <TableCell className="pr-6 align-top [overflow-wrap:anywhere] whitespace-normal sm:pr-2">
+      <TableCell className="hidden align-top sm:table-cell sm:pl-2">{who}</TableCell>
+      <TableCell className="pr-6 pl-6 align-top [overflow-wrap:anywhere] whitespace-normal sm:pr-2 sm:pl-2">
+        {/* a phone has one column: the peer goes above what happened */}
+        <div className="mb-1 sm:hidden">{who}</div>
         <span className={cn("inline-flex flex-wrap items-center gap-x-1.5 font-medium", k.className)}>
           <k.icon className="size-4 shrink-0" aria-hidden />
           {k.label}
@@ -623,13 +631,9 @@ function EventRow({
           endpoint
         ) : (
           // an unknown client's address is all there is to follow it by
-          <button
-            type="button"
-            className={searchButton}
-            aria-label={`Show only ${hostOf(endpoint)}`}
-            onClick={() => onSearch(hostOf(endpoint))}
-          >
+          <button type="button" className={searchButton} onClick={() => onSearch(hostOf(endpoint))}>
             {endpoint}
+            {only}
           </button>
         )}
       </TableCell>
@@ -708,12 +712,19 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
   /** narrowing from a row or a summary: offer the way back, and bring the summary into view */
   const drill = (f: Filter, text: string) => {
     const from = { filter, query }
-    setView(f, text)
-    setBack(from)
+    setViewState({ filter: f, query: text })
+    setShown(PAGE)
+    // the way back is the history entry this adds, so the chip and the browser's Back agree
+    setBack(writeView(f, text, true) ? from : null)
     if ((card.current?.getBoundingClientRect().top ?? 0) < 0) card.current?.scrollIntoView({ block: "start" })
   }
   const updated = Math.floor(log.dataUpdatedAt / 1000)
   const control = "h-10 sm:h-8"
+  // the chosen filter is a solid fill, so it reads at a glance against the panel in both themes
+  const option = cn(
+    control,
+    "flex-none px-3 data-[state=on]:bg-foreground data-[state=on]:text-background data-[state=on]:[&_span]:text-background/75",
+  )
 
   return (
     <Card ref={card} tone="stone" className="scroll-mt-[calc(var(--app-header,0px)+1rem)] gap-0 pb-0">
@@ -722,8 +733,11 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
           <CardTitle>Connection log</CardTitle>
           <Digest log={data} diagnose={diagnose} onFilter={(f) => setView(f, "")} />
           <CardDescription className="text-xs">
-            Checked every 10 seconds. Keeps the newest {data.limit.toLocaleString()} events.{" "}
-            {data.log_refused ? "Refused handshakes are logged." : "Refused handshakes are not logged."}{" "}
+            {/* the settings recap is under Log settings too; a phone keeps only the freshness */}
+            <span className="hidden sm:inline">
+              Checked every 10 seconds. Keeps the newest {data.limit.toLocaleString()} events.{" "}
+              {data.log_refused ? "Refused handshakes are logged." : "Refused handshakes are not logged."}{" "}
+            </span>
             {log.isError ? (
               <span className="text-warning-text">
                 Could not refresh: {log.error?.message}. Showing the log from{" "}
@@ -780,14 +794,14 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
             onValueChange={(v) => v && setView(v as Filter)}
             aria-label="Show"
             // four filters are wider than a phone: scroll them rather than stretch the table
-            className="max-w-full overflow-x-auto"
+            className="max-w-full overflow-x-auto [mask-image:linear-gradient(to_right,black_85%,transparent)] sm:[mask-image:none]"
           >
-            <ToggleGroupItem value="all" className={cn(control, "flex-none px-3")}>
+            <ToggleGroupItem value="all" className={option}>
               All
             </ToggleGroupItem>
             <ToggleGroupItem
               value="refused"
-              className={cn(control, "flex-none px-3")}
+              className={option}
               aria-label={`Refused, ${plural(refusedRows.length, "row")}${refusedRecently ? ", some in the last 24 hours" : ""}`}
             >
               Refused
@@ -799,19 +813,23 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
                 </span>
               )}
             </ToggleGroupItem>
-            <ToggleGroupItem value="harmless" className={cn(control, "flex-none px-3")}>
+            <ToggleGroupItem
+              value="harmless"
+              className={option}
+              aria-label={`Harmless, ${plural(harmlessRows, "row")}`}
+            >
               Harmless
               {harmlessRows > 0 && (
                 <span className="text-muted-foreground tabular-nums">{harmlessRows.toLocaleString()}</span>
               )}
             </ToggleGroupItem>
-            <ToggleGroupItem value="moved" className={cn(control, "flex-none px-3")}>
+            <ToggleGroupItem value="moved" className={option} aria-label={`New address, ${plural(movedRows, "row")}`}>
               New address
               {movedRows > 0 && <span className="text-muted-foreground tabular-nums">{movedRows}</span>}
             </ToggleGroupItem>
           </ToggleGroup>
           {back && (
-            <Button size="sm" variant="ghost" className={control} onClick={() => setView(back.filter, back.query)}>
+            <Button size="sm" variant="ghost" className={control} onClick={() => history.back()}>
               <ArrowLeftIcon /> {back.query ? `Back to “${back.query}”` : "Back to all events"}
             </Button>
           )}
@@ -835,7 +853,7 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
               log={data}
               filter={filter}
               diagnose={diagnose}
-              onShowOwn={() => setView("refused")}
+              onShowOwn={() => drill("refused", query)}
               onShowUnknown={() => drill("refused", "")}
             />
           </div>
@@ -868,10 +886,10 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
                   <TableHead className="sticky top-[var(--app-header,0px)] z-10 hidden w-28 bg-tint-stone pl-6 sm:table-cell">
                     Time
                   </TableHead>
-                  <TableHead className="sticky top-[var(--app-header,0px)] z-10 w-[40%] bg-tint-stone pl-6 sm:w-48 sm:pl-2">
+                  <TableHead className="sticky top-[var(--app-header,0px)] z-10 hidden w-48 bg-tint-stone pl-2 sm:table-cell">
                     Peer
                   </TableHead>
-                  <TableHead className="sticky top-[var(--app-header,0px)] z-10 bg-tint-stone lg:w-[46%]">
+                  <TableHead className="sticky top-[var(--app-header,0px)] z-10 bg-tint-stone pl-6 sm:pl-2 lg:w-[46%]">
                     Event
                   </TableHead>
                   <TableHead className="sticky top-[var(--app-header,0px)] z-10 hidden bg-tint-stone pr-6 sm:table-cell sm:w-56 lg:w-auto">

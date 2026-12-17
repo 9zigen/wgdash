@@ -3,6 +3,14 @@
 Release notes for wgdash. The dashboard shows a new version's section before you update, and the
 running version's section afterward.
 
+## v0.1.17
+
+- Searching for a peer explains it from the whole log, not only the last 24 hours, and says when the latest refusal came ("most recently 2d ago"). A peer whose only refusal is a few days old now gets its fix instead of a guess about unknown clients.
+- The chosen filter on the Activity tab is a solid fill, easy to tell apart in light and dark.
+- Every button that narrows the log offers a way back, and that button does the same as the browser's Back.
+- On phones each row shows the peer above what happened, so explanations use the full width; the filter row fades at its edge to show it scrolls; the settings recap under the title moves out of the way.
+- Peer names and addresses you can click to narrow the log have a dotted underline.
+
 ## v0.1.16
 
 - The Activity tab logs **New address** only when a peer's IP address changes, not when only its port does. Routers and mobile networks change the source port freely, so one peer could fill the log with hundreds of port changes. Port-only rows already in the log are removed when wgdash starts.
