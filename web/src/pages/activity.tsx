@@ -48,6 +48,7 @@ import {
 } from "@/lib/api"
 import {
   isOnline,
+  peerDown,
   actionable,
   attempts,
   DAY,
@@ -909,8 +910,24 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
   const data = log.data
   const diagnose = makeDiagnose(data, state, status)
   const problems = findProblems(data, state, status, diagnose)
-  const acting = problems.filter(actionable)
-  const watching = problems.filter((p) => !actionable(p))
+  // a peer that cannot connect is what the admin asks about first: its cards lead each group
+  const down = (p: Problem) => peerDown(p, status)
+  const first = (list: Problem[]) => [...list.filter(down), ...list.filter((p) => !down(p))]
+  const acting = first(problems.filter(actionable))
+  const watching = first(problems.filter((p) => !actionable(p)))
+  const downPeers = new Set(problems.filter(down).map((p) => p.peer!.id)).size
+  // the rest of the headline counts the cards that are not about a down peer
+  const toFix = acting.filter((p) => !down(p)).length
+  const toWatch = watching.filter((p) => !down(p)).length
+  const headline =
+    [
+      downPeers && `${plural(downPeers, "peer")} down`,
+      // with nothing down, say so before the watch list, which needs nothing doing
+      toFix ? `${toFix} to fix` : !downPeers && toWatch && "Nothing to fix",
+      toWatch && `${toWatch} to watch`,
+    ]
+      .filter(Boolean)
+      .join(" · ") || "No open problems"
   const netName = (id?: string) => state.networks.find((n) => n.id === id)?.name ?? ""
   const q = query.trim().toLowerCase()
   const named = q ? state.peers.filter((p) => p.name.toLowerCase().includes(q)) : []
@@ -976,13 +993,7 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
   return (
     <Card tone="stone" className="gap-0 pb-0">
       <CardHeader className="grid gap-1.5 pb-4">
-        <CardTitle className={cn(acting.length && "text-destructive-text")}>
-          {acting.length
-            ? `${acting.length} to fix${watching.length ? ` · ${watching.length} to watch` : ""}`
-            : watching.length
-              ? `Nothing to fix · ${watching.length} to watch`
-              : "No open problems"}
-        </CardTitle>
+        <CardTitle className={cn((downPeers || acting.length) && "text-destructive-text")}>{headline}</CardTitle>
         <StatusLine log={data} diagnose={diagnose} onHarmless={() => drill("harmless", "", { day: true })} />
       </CardHeader>
       <CardContent className="grid grid-cols-[minmax(0,1fr)] gap-3 px-0 sm:px-0">

@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest"
 import type { AppState, ConnEvent, ConnLog, Network, Peer, Status } from "@/lib/api"
-import { actionable, findProblems, inPrefix, makeDiagnose, sourceKind, type Problem } from "@/lib/conn-problems"
+import {
+  actionable,
+  findProblems,
+  peerDown,
+  inPrefix,
+  makeDiagnose,
+  sourceKind,
+  type Problem,
+} from "@/lib/conn-problems"
 
 const NOW = 1_800_000_000
 const H = 3600
@@ -257,6 +265,34 @@ describe("findProblems", () => {
     expect(p.kind).toBe("quiet")
     expect(p.events[0].from).toBe("192.168.88.15")
     expect(p.events.some((e) => e.from === "fe80::1")).toBe(false)
+  })
+
+  it("tells cards about a peer that is down from the rest", () => {
+    const quiet = log(connected(phone, NOW - 7 * D), connected(phone, NOW - 6 * D), connected(phone, NOW - 5 * D))
+    const down = status({ p1: { ago: 5 * D } })
+    const [p] = problems(quiet, state(phone), down)
+    expect(peerDown(p, down)).toBe(true)
+    // no live status: nothing counts as down
+    expect(peerDown(p, undefined)).toBe(false)
+    // a card about noise around a peer is not about the peer being down
+    const roam = (at: number) =>
+      ev({
+        at,
+        kind: "roamed",
+        peer_id: "p1",
+        peer: "Phone",
+        network_id: "n1",
+        endpoint: "198.51.100.1:1",
+        from: "198.51.100.2:1",
+      })
+    const offline = status({ p1: { ago: 2 * H } })
+    const [flap] = problems(
+      log(roam(NOW - 600), roam(NOW - 1200), roam(NOW - 1800), roam(NOW - 2400)),
+      state(phone),
+      offline,
+    )
+    expect(flap.kind).toBe("flapping")
+    expect(peerDown(flap, offline)).toBe(false)
   })
 
   it("says when each card clears", () => {

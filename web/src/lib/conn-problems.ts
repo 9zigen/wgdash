@@ -285,6 +285,16 @@ export type Problem = {
  */
 export const actionable = (p: Problem) => TONE[p.kind] === "act"
 
+/** Kinds that are about a peer failing to connect, as opposed to noise around a working one. */
+const DOWN_KINDS: ReadonlySet<ProblemKind> = new Set(["old-config", "maybe-old-config", "source", "quiet"])
+
+/**
+ * The card is about one of your peers that is not connected right now: what the admin asks about
+ * first, whatever the card's tone. Needs the live status, without which nothing counts as down.
+ */
+export const peerDown = (p: Problem, status?: Status) =>
+  !!p.peer && DOWN_KINDS.has(p.kind) && !!status && !isOnline(p.peer, status)
+
 /** A peer with at least this many sessions, silent this many times its usual gap (and over a day), has gone quiet. */
 const QUIET_MIN_SESSIONS = 3
 const QUIET_FACTOR = 3

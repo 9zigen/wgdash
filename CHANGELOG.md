@@ -3,6 +3,10 @@
 Release notes for wgdash. The dashboard shows a new version's section before you update, and the
 running version's section afterward.
 
+## v0.1.25
+
+- The Activity headline leads with peers that cannot connect ("2 peers down · 2 to watch"), and their cards come first. A card counts as a peer down when it is about one of your peers failing to connect (old config, possibly an old config, wrong source address, gone quiet) and that peer is not online now. Cards keep their own amber or red.
+
 ## v0.1.24
 
 - A peer that has gone quiet stays a **Gone quiet** card even when its last traffic was dropped for its address: that does not stop handshakes, so it is not why the peer is quiet. The address now shows as a second fix ("Also: …") with **Edit peer**, and the card's times agree.
