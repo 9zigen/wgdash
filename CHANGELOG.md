@@ -3,6 +3,14 @@
 Release notes for wgdash. The dashboard shows a new version's section before you update, and the
 running version's section afterward.
 
+## v0.1.18
+
+- The chosen filter on the Activity tab stays a solid fill in dark mode and when you point at it (v0.1.17 lost it in dark mode). A red dot on **Refused** marks refusals in the last 24 hours.
+- The links in the 24-hour summary open the log narrowed to the last 24 hours, so "4 refusals" shows those 4; a **Last 24 hours** button clears that.
+- A refusal from an address a deleted peer used says so: probably that device, still trying with its old tunnel.
+- The keyboard stays put: after narrowing the log it is on the way back, and after going back it is on the chosen filter. Screen readers hear which view is shown, not only how many rows.
+- On phones the filters are taller, an unknown client's address can be tapped to follow it, and a search for one peer no longer repeats its name on every row.
+
 ## v0.1.17
 
 - Searching for a peer explains it from the whole log, not only the last 24 hours, and says when the latest refusal came ("most recently 2d ago"). A peer whose only refusal is a few days old now gets its fix instead of a guess about unknown clients.
