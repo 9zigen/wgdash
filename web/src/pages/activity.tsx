@@ -18,7 +18,6 @@ import {
   ShieldCheckIcon,
   ShieldXIcon,
   SlidersHorizontalIcon,
-  XIcon,
   Trash2Icon,
   type LucideIcon,
 } from "lucide-react"
@@ -26,7 +25,7 @@ import { toast } from "sonner"
 import { useConfirm } from "@/components/confirm"
 import { SwitchRow } from "@/components/field"
 import { usePeerDialogs } from "@/components/peer-dialog"
-import { peerState, seenText, StatusDot, toneText } from "@/components/peer-status"
+import { lastSeen, peerState, seenText, StatusDot, toneText } from "@/components/peer-status"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -165,7 +164,8 @@ type View = { filter: Filter; query: string; day: boolean }
 function readView(): View {
   const p = new URLSearchParams(location.hash.split("?")[1] ?? "")
   const f = p.get("f") as Filter
-  return { filter: FILTERS.includes(f) ? f : "all", query: p.get("q") ?? "", day: p.has("d") }
+  // the last day by default, like the line under the title; "all" widens it to the whole log
+  return { filter: FILTERS.includes(f) ? f : "all", query: p.get("q") ?? "", day: !p.has("all") }
 }
 
 /** A new history entry for each deliberate change, so Back undoes it; typing replaces the entry. */
@@ -173,7 +173,7 @@ function writeView({ filter, query, day }: View, push: boolean): boolean {
   const p = new URLSearchParams()
   if (filter !== "all") p.set("f", filter)
   if (query) p.set("q", query)
-  if (day) p.set("d", "1")
+  if (!day) p.set("all", "1")
   const tab = location.hash.slice(1).split("?")[0] || "activity"
   const s = p.toString()
   const url = `#${tab}${s ? `?${s}` : ""}`
@@ -281,6 +281,7 @@ function LimitRow({ log }: { log: ConnLog }) {
 
 const PROBLEM: Record<ProblemKind, { label: string; icon: LucideIcon }> = {
   "old-config": { label: "Old config", icon: KeyRoundIcon },
+  "maybe-old-config": { label: "Possibly an old config", icon: KeyRoundIcon },
   deleted: { label: "Deleted peer still trying", icon: UserXIcon },
   source: { label: "Wrong source address", icon: NetworkIcon },
   quiet: { label: "Gone quiet", icon: CircleMinusIcon },
@@ -358,7 +359,10 @@ const EVIDENCE_SHOWN = 5
 
 function ProblemCard({ problem, onOpenLog }: { problem: Problem; onOpenLog: () => void }) {
   const [open, setOpen] = React.useState(false)
+  // on a phone the cause folds away, so the fixes and the log are not screens down
+  const [why, setWhy] = React.useState(false)
   const id = React.useId()
+  const causeId = React.useId()
   const k = PROBLEM[problem.kind]
   const act = actionable(problem)
   const more = problem.events.length - EVIDENCE_SHOWN
@@ -380,8 +384,21 @@ function ProblemCard({ problem, onOpenLog }: { problem: Problem; onOpenLog: () =
             </span>
             <span className="[overflow-wrap:anywhere] text-muted-foreground">{problem.title}</span>
           </p>
-          <p className="font-medium text-pretty">{problem.fix}.</p>
-          <p className="leading-relaxed text-pretty text-muted-foreground">{problem.cause}</p>
+          <p className="font-medium text-pretty">
+            {problem.fix}.{" "}
+            <button
+              type="button"
+              className="rounded-sm font-normal text-muted-foreground underline decoration-current/40 decoration-dotted underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:hidden"
+              aria-expanded={why}
+              aria-controls={causeId}
+              onClick={() => setWhy((w) => !w)}
+            >
+              {why ? "Less" : "Why?"}
+            </button>
+          </p>
+          <p id={causeId} className={cn("leading-relaxed text-pretty text-muted-foreground", !why && "max-sm:hidden")}>
+            {problem.cause}
+          </p>
           <p className="text-xs text-muted-foreground tabular-nums">
             {problem.evidence}. {problem.clears}
           </p>
@@ -433,27 +450,53 @@ function ProblemGroup({
   title,
   problems,
   onOpenLog,
+  fold,
 }: {
   title: string
   problems: Problem[]
   onOpenLog: (p: Problem) => void
+  /** on a phone, start folded to its heading */
+  fold?: boolean
 }) {
   const [all, setAll] = React.useState(false)
+  const [unfolded, setUnfolded] = React.useState(false)
   const id = React.useId()
+  const listId = React.useId()
   if (!problems.length) return null
   const shown = all ? problems : problems.slice(0, PROBLEMS_SHOWN)
+  const folded = fold && !unfolded
   return (
     <section aria-labelledby={id} className="grid gap-2 px-3 sm:px-6">
-      <h3 id={id} className="text-sm font-semibold">
-        {title} <span className="font-normal text-muted-foreground tabular-nums">{problems.length}</span>
-      </h3>
-      <ul className="grid gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <h3 id={id} className="text-sm font-semibold">
+          {title} <span className="font-normal text-muted-foreground tabular-nums">{problems.length}</span>
+        </h3>
+        {fold && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-11 sm:hidden"
+            aria-expanded={!folded}
+            aria-controls={listId}
+            onClick={() => setUnfolded((u) => !u)}
+          >
+            {folded ? "Show" : "Hide"}
+            <ChevronDownIcon className={cn("transition-transform", !folded && "rotate-180")} />
+          </Button>
+        )}
+      </div>
+      <ul id={listId} className={cn("grid gap-2", folded && "max-sm:hidden")}>
         {shown.map((p) => (
           <ProblemCard key={p.key} problem={p} onOpenLog={() => onOpenLog(p)} />
         ))}
       </ul>
       {problems.length > shown.length && (
-        <Button size="sm" variant="ghost" className="h-11 justify-self-start sm:h-8" onClick={() => setAll(true)}>
+        <Button
+          size="sm"
+          variant="ghost"
+          className={cn("h-11 justify-self-start sm:h-8", folded && "max-sm:hidden")}
+          onClick={() => setAll(true)}
+        >
           Show {problems.length - shown.length} more
         </Button>
       )}
@@ -539,10 +582,13 @@ function PeerSummary({
   const lead = on ? "Connected now" : "Not connected"
 
   let text: string
+  /** the fix, when there is one: a line of its own above the explanation */
+  let fix: string | undefined
   let action: React.ReactNode = null
   if (problem) {
     // the same fix as its card, so there is one answer and nothing to go and find
-    text = `${lead}. ${problem.fix}. ${problem.clears}`
+    fix = `${problem.fix}.`
+    text = problem.clears
     action = <FixButton problem={problem} />
   } else if (own.length) {
     const last = own[0]
@@ -586,8 +632,20 @@ function PeerSummary({
     text =
       "Not connected, and no refused handshakes in the log: the device is probably not reaching the server at all (wrong endpoint, port blocked, or offline)."
   }
-  if (harmless)
-    text += ` WireGuard also dropped ${plural(harmless, "IPv6 link-local packet")} from it, which the device sends by itself. They are harmless; to stop them, turn off IPv6 on its WireGuard interface.`
+  // an aside, so it stays out of the way of the answer, and out entirely when there is a problem
+  const aside =
+    harmless && !problem
+      ? `WireGuard also dropped ${plural(harmless, "IPv6 link-local packet")} from it, which the device sends by itself. They are harmless; to stop them, turn off IPv6 on its WireGuard interface.`
+      : ""
+  // with a problem the state says how long it has been down and what is wrong, as the card does
+  const lastAt = lastSeen(peer, status).at
+  const state =
+    problem && !on
+      ? {
+          text: `${lastAt ? `Not connected for ${span(now - lastAt)}` : "Not connected"} · ${PROBLEM[problem.kind].label}`,
+          className: actionable(problem) ? "text-destructive-text" : "text-warning-text",
+        }
+      : undefined
 
   return (
     <div className="flex flex-wrap items-start gap-x-4 gap-y-2 rounded-xl bg-raised p-3 text-sm">
@@ -596,12 +654,25 @@ function PeerSummary({
         <span className="flex flex-wrap items-center gap-x-2 font-medium">
           <StatusDot tone={st.tone} />
           {peer.name}
-          <span className={cn("basis-full pl-[18px] font-normal sm:basis-auto sm:pl-0", toneText[st.tone])}>
-            {st.label}
-            {seen && <span className="text-muted-foreground"> · {seen}</span>}
+          <span
+            className={cn(
+              "basis-full pl-[18px] font-normal sm:basis-auto sm:pl-0",
+              state?.className ?? toneText[st.tone],
+            )}
+          >
+            {state ? (
+              state.text
+            ) : (
+              <>
+                {st.label}
+                {seen && <span className="text-muted-foreground"> · {seen}</span>}
+              </>
+            )}
           </span>
         </span>
+        {fix && <span className="font-medium">{fix}</span>}
         <span className="text-xs leading-relaxed text-muted-foreground">{text}</span>
+        {aside && <span className="text-xs leading-relaxed text-muted-foreground">{aside}</span>}
       </div>
       <div className="flex gap-2">
         {action}
@@ -636,7 +707,7 @@ function EventRow({
   const verdict = diagnose(e)
   const k = start
     ? // a finished session: it worked, so a muted check rather than the went-quiet sign
-      { ...KIND.connected, label: `Online ${span(e.at - start.at)}`, className: "text-muted-foreground" }
+      { ...KIND.connected, label: `Was online ${span(e.at - start.at)}`, className: "text-muted-foreground" }
     : isHarmless(e)
       ? HARMLESS
       : verdict?.kind === "scan"
@@ -840,7 +911,7 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
   const harmlessRows = count("harmless").length
   const movedRows = count("moved").length
   const refusedRecently = refusedRows.some((e) => e.at >= Date.now() / 1000 - DAY)
-  const filtered = filter !== "all" || q !== "" || day
+  const filtered = filter !== "all" || q !== ""
   /** typing replaces the history entry; anything else adds one, so Back undoes it */
   const setView = (f: Filter, text = query, opts: { typing?: boolean; day?: boolean } = {}) => {
     const next = { filter: f, query: text, day: opts.day ?? day }
@@ -864,6 +935,7 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
     if (top < 0 || top > window.innerHeight * 0.6) logHeading.current?.scrollIntoView({ block: "start" })
   }
   const updated = Math.floor(log.dataUpdatedAt / 1000)
+  const nowSec = Math.floor(Date.now() / 1000)
   const control = "h-11 sm:h-8"
   // the chosen filter is a solid fill, so it reads at a glance against the panel in both themes
   const option = cn(
@@ -886,9 +958,15 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
       <CardContent className="grid grid-cols-[minmax(0,1fr)] gap-3 px-0 sm:px-0">
         {[
           { title: "Needs action", problems: acting },
-          { title: "Worth knowing", problems: watching },
+          // the watch list waits on a phone, where the screen is short; the fixes come first
+          { title: "Worth knowing", problems: watching, fold: true },
         ].map((g) => (
-          <ProblemGroup key={g.title} {...g} onOpenLog={(p) => drill(p.filter, p.search)} />
+          <ProblemGroup
+            key={g.title}
+            {...g}
+            // the whole log when the card rests on anything older than the last day
+            onOpenLog={(p) => drill(p.filter, p.search, { day: p.events.every((e) => e.at >= nowSec - DAY) })}
+          />
         ))}
         <div className="flex flex-wrap items-start gap-x-4 gap-y-2 px-6 pt-3">
           <div className="grid min-w-60 flex-1 gap-1">
@@ -908,9 +986,7 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
                 </span>
               ) : (
                 <span className="tabular-nums">Updated {ago(updated, Math.floor(Date.now() / 1000))}.</span>
-              )}{" "}
-              {/* the cards count attempts and the summary line the last day: say what these count */}
-              Filter counts are log rows {day ? "from the last 24 hours" : "in the whole log"}.
+              )}
             </p>
           </div>
           <div className="flex gap-2">
@@ -996,17 +1072,23 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
               {movedRows > 0 && <span className="count text-muted-foreground tabular-nums">{movedRows}</span>}
             </ToggleGroupItem>
           </ToggleGroup>
-          {day && (
-            <Button
-              size="sm"
-              variant="outline"
-              className={control}
-              aria-label="Last 24 hours only: show the whole log"
-              onClick={() => setView(filter, query, { day: false })}
-            >
-              Last 24 hours <XIcon />
-            </Button>
-          )}
+          {/* the window for the rows and the counts above them, the same as the line under the title */}
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            size="sm"
+            value={day ? "day" : "all"}
+            onValueChange={(v) => v && setView(filter, query, { day: v === "day" })}
+            aria-label="Time span"
+            className="max-sm:w-full max-sm:gap-1.5 max-sm:shadow-none"
+          >
+            <ToggleGroupItem value="day" className={option}>
+              Last 24 hours
+            </ToggleGroupItem>
+            <ToggleGroupItem value="all" className={option}>
+              Whole log
+            </ToggleGroupItem>
+          </ToggleGroup>
           {back && (
             <Button ref={backButton} size="sm" variant="ghost" className={control} onClick={() => history.back()}>
               <ArrowLeftIcon />{" "}
@@ -1038,14 +1120,14 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
               filter={filter}
               diagnose={diagnose}
               problem={problems.find((p) => p.peer?.id === named[0].id)}
-              onShowOwn={() => drill("refused", query)}
-              onShowUnknown={() => drill("refused", "")}
+              onShowOwn={() => drill("refused", query, { day: false })}
+              onShowUnknown={() => drill("refused", "", { day: false })}
             />
           </div>
         )}
         <p className="sr-only" aria-live="polite">
           {filtered
-            ? `${FILTER_NAME[filter]}${q ? ` matching “${query.trim()}”` : ""}${day ? ", last 24 hours" : ""}: ${plural(items.length, "row")}`
+            ? `${FILTER_NAME[filter]}${q ? ` matching “${query.trim()}”` : ""}${day ? ", last 24 hours" : ", whole log"}: ${plural(items.length, "row")}`
             : ""}
         </p>
         {items.length === 0 ? (
@@ -1054,11 +1136,24 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
               ? "Nothing recorded yet. Events appear here as peers connect and go quiet."
               : filter === "refused" && !data.log_refused
                 ? "No refusals recorded. Turn on “Log refused handshakes” under Log settings to record them."
-                : "No events match."}
-            {filtered && data.events.length > 0 && (
-              <Button size="sm" variant="outline" onClick={() => setView("all", "", { day: false })}>
-                Show all events
-              </Button>
+                : day
+                  ? filtered
+                    ? "Nothing matches in the last 24 hours."
+                    : "Nothing happened in the last 24 hours."
+                  : "No events match."}
+            {data.events.length > 0 && (
+              <div className="flex flex-wrap justify-center gap-2">
+                {day && (
+                  <Button size="sm" variant="outline" onClick={() => setView(filter, query, { day: false })}>
+                    {filtered ? "Search the whole log" : "Show the whole log"}
+                  </Button>
+                )}
+                {filtered && (
+                  <Button size="sm" variant="ghost" onClick={() => setView("all", "")}>
+                    Show all events
+                  </Button>
+                )}
+              </div>
             )}
           </div>
         ) : (

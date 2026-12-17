@@ -113,6 +113,33 @@ describe("findProblems", () => {
       expect(ps[0].fix).toMatch(/another device/)
     })
 
+    it("only suggests it when the peer has moved to another address since", () => {
+      const moved = ev({
+        at: NOW - 2 * D + 60,
+        kind: "roamed",
+        peer_id: "p1",
+        peer: "Phone",
+        network_id: "n1",
+        endpoint: "198.51.100.77:5000",
+        from: "203.0.113.7:51820",
+      })
+      const ps = problems(log(...l.events, moved), state(phone), status({ p1: { ago: 2 * D } }))
+      expect(ps[0]).toMatchObject({ kind: "maybe-old-config", peer: phone })
+      expect(ps[0].action).toBeUndefined()
+      expect(ps[0].cause).toMatch(/used another address since/)
+    })
+
+    it("only suggests it on a carrier-shared address", () => {
+      const cgnat = log(
+        connected(phone, NOW - 3 * D, "100.64.12.9:3412"),
+        disconnected(phone, NOW - 2 * D, "100.64.12.9:3412"),
+        refused(NOW - H, "100.64.12.9:4000", "unknown-key"),
+      )
+      const [p] = problems(cgnat, state(phone), status({ p1: { ago: 2 * D } }))
+      expect(p.kind).toBe("maybe-old-config")
+      expect(p.cause).toMatch(/carrier NAT/)
+    })
+
     it("clears once the peer connects after the refusal", () => {
       const later = log(...l.events, connected(phone, NOW - 60))
       expect(problems(later, state(phone), status({ p1: { ago: 2 * D } }))).toEqual([])

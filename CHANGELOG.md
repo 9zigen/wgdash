@@ -3,6 +3,14 @@
 Release notes for wgdash. The dashboard shows a new version's section before you update, and the
 running version's section afterward.
 
+## v0.1.22
+
+- The Activity log and its filter counts show the **last 24 hours** by default, the same window as the line under the title, so the numbers agree. A **Last 24 hours / Whole log** switch in the toolbar widens it, and cards and peer summaries that rest on older events open the whole log.
+- Refusals from an address a peer has since moved away from, or from a carrier-shared address, no longer make a red **Old config** card. They show as **Possibly an old config** under Worth knowing, with the date the peer last used that address.
+- Searching for a peer with a problem leads with how long it has been down and what is wrong ("Not connected for 2 d · Wrong source address"), then the fix on its own line.
+- Finished sessions in the log read "Was online 45 min".
+- On phones, a card's explanation opens with **Why?**, and Worth knowing folds to its heading, so the log is about one screen down instead of two.
+
 ## v0.1.21
 
 - A peer the kernel has forgotten (after a reboot or an interface restart) no longer shows as **Never connected** when the connection log saw it: the Peers tab and the Activity tab say "Idle · last seen 2d ago (connection log)".

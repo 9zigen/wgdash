@@ -61,6 +61,10 @@ export function detail(e: ConnEvent): string {
   }
 }
 
+/** "Dec 15" */
+export const dateText = (ts: number) =>
+  new Date(ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+
 /** Whether a peer has a handshake recent enough to count as online right now. */
 export const isOnline = (p: Peer, status?: Status) => {
   const hs = status?.peers[p.public_key]?.handshake ?? 0
@@ -121,7 +125,17 @@ export function sourceKind(from: string, network?: Network): SourceKind {
  * - "scan": one short burst from an address no peer uses, the usual internet background noise.
  */
 export type Verdict =
-  | { kind: "near"; peer: Peer; text: string }
+  | {
+      kind: "near"
+      peer: Peer
+      text: string
+      /** the address is the one the peer uses now, not one it moved away from */
+      latest: boolean
+      /** carrier-grade NAT space, which many unrelated devices share */
+      shared: boolean
+      /** when the peer last used the address */
+      usedAt: number
+    }
   | { kind: "gone"; name: string; text: string }
   | { kind: "client" | "scan"; text: string }
 
@@ -140,9 +154,21 @@ export function makeDiagnose(log: ConnLog, state: AppState, status?: Status) {
     const p = byId.get(e.peer_id) ?? e.peer
     if (p) for (const ep of [e.endpoint, e.from]) if (ep) peerAt.set(hostOf(ep), p)
   }
+  /** each peer's current address, and when a peer last used an address */
+  const latestHost = new Map<string, string>()
+  const usedAt = new Map<string, number>()
+  for (const e of log.events) {
+    if (e.kind === "rejected" || !e.peer_id || !e.endpoint) continue
+    if (!latestHost.has(e.peer_id)) latestHost.set(e.peer_id, hostOf(e.endpoint))
+    const h = hostOf(e.endpoint)
+    usedAt.set(h, Math.max(usedAt.get(h) ?? 0, e.at))
+  }
   for (const p of state.peers) {
     const ep = status?.peers[p.public_key]?.endpoint
-    if (ep) peerAt.set(hostOf(ep), p)
+    if (ep) {
+      peerAt.set(hostOf(ep), p)
+      latestHost.set(p.id, hostOf(ep))
+    }
   }
   const tries = new Map<string, ConnEvent[]>()
   for (const e of log.events) {
@@ -165,12 +191,22 @@ export function makeDiagnose(log: ConnLog, state: AppState, status?: Status) {
         name: peer,
         text: `Probably ${peer}, which was removed from this server, or another device behind the same router: it still has a tunnel ${wrongKey}. Delete that tunnel on the device, or re-import a current config.`,
       }
-    if (peer)
+    if (peer) {
+      const latest = latestHost.get(peer.id) === host
+      const shared = inPrefix(host, "100.64.0.0/10")
+      const when = usedAt.get(host) ?? 0
       return {
         kind: "near",
         peer,
-        text: `Probably ${peer.name}, or another device behind the same router, ${wrongKey}. Re-import its config.`,
+        latest,
+        shared,
+        usedAt: when,
+        text:
+          latest && !shared
+            ? `Probably ${peer.name}, or another device behind the same router, ${wrongKey}. Re-import its config.`
+            : `Possibly ${peer.name}, which used this address${when ? ` on ${dateText(when)}` : ""}, or another device there, ${wrongKey}.`,
       }
+    }
     if (e.reason === "unknown-key")
       return {
         kind: "client",
@@ -198,12 +234,13 @@ export const ignorable = (e: ConnEvent, diagnose: Diagnose) => isHarmless(e) || 
 
 // ----------------------------------------------------------------------------- open problems
 
-export type ProblemKind = "old-config" | "deleted" | "client" | "source" | "quiet" | "flapping"
+export type ProblemKind = "old-config" | "maybe-old-config" | "deleted" | "client" | "source" | "quiet" | "flapping"
 /** "act": the admin can fix it; "watch": worth knowing, may need a look at the device */
 export type Tone = "act" | "watch"
 
 export const TONE: Record<ProblemKind, Tone> = {
   "old-config": "act",
+  "maybe-old-config": "watch",
   deleted: "act",
   source: "act",
   quiet: "watch",
@@ -340,6 +377,22 @@ export function findProblems(
         fix: `If another device behind the same router as ${peer.name} uses WireGuard, re-import its config`,
         cause: `${peer.name} is connected, but handshakes from its address (${host}) are refused: another device there, or a second copy of its config with old keys, is trying too.`,
       }
+    } else if (v?.kind === "near" && (!v.latest || v.shared)) {
+      // an address the peer has moved away from, or one many devices share: worth knowing, not proof
+      const peer = v.peer
+      source = {
+        key: `near:${peer.id}`,
+        kind: "maybe-old-config",
+        title: peer.name,
+        peer,
+        search: host,
+        fix: `If ${peer.name} cannot connect, re-import its config there`,
+        cause: `Handshakes from ${host}, an address ${peer.name} used${v.usedAt ? ` on ${dateText(v.usedAt)}` : ""}, are refused. ${
+          v.shared
+            ? "Many mobile users share that address (carrier NAT), so they may come from someone else."
+            : `${peer.name} has used another address since, so they may come from another device.`
+        }`,
+      }
     } else if (v?.kind === "near") {
       const peer = v.peer
       source = {
@@ -449,7 +502,7 @@ export function findProblems(
       const refusedSince = log.events.find((e) => {
         if (e.kind !== "rejected" || e.at <= lastOk) return false
         const v = diagnose(e)
-        return v?.kind === "near" && v.peer.id === p.id
+        return v?.kind === "near" && v.peer.id === p.id && v.latest && !v.shared
       })
       if (silent > Math.max(DAY, QUIET_FACTOR * usual)) {
         const base = {
