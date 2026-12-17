@@ -327,7 +327,7 @@ Set these in `/etc/default/wgdash` and restart the service.
 
 ```bash
 make dev    # Go backend in dry-run on :8080 + Vite on http://localhost:5173 (hot reload, /api proxied)
-make test   # go vet, go test (includes an `nft -c` syntax check if nft is installed), tsc
+make test   # go vet, go test (includes an `nft -c` syntax check if nft is installed), tsc, Vitest
 make lint   # gofmt, go vet, Prettier, tsc – the formatting and static checks CI enforces
 make hooks  # run those checks on every commit (once per clone)
 make build  # bin/wgdash with the dashboard embedded

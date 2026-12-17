@@ -38,18 +38,34 @@ import {
   type AppState,
   type ConnEvent,
   type ConnLog,
-  type ConnRefusal,
   type MutationResult,
   type Peer,
   type Status,
   useApiMutation,
   useConnLog,
 } from "@/lib/api"
+import {
+  actionable,
+  attempts,
+  DAY,
+  detail,
+  type Diagnose,
+  type Filter,
+  findProblems,
+  hostOf,
+  ignorable,
+  isHarmless,
+  makeDiagnose,
+  plural,
+  type Problem,
+  type ProblemKind,
+  REFUSAL,
+  span,
+  sum,
+} from "@/lib/conn-problems"
 import { ago } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
-/** "moved" is a peer's address changing while connected. */
-type Filter = "all" | "refused" | "harmless" | "moved"
 const FILTERS: Filter[] = ["all", "refused", "harmless", "moved"]
 const FILTER_NAME: Record<Filter, string> = {
   all: "All events",
@@ -60,7 +76,6 @@ const FILTER_NAME: Record<Filter, string> = {
 
 /** Rows rendered at first and per "Show more": the log can hold thousands. */
 const PAGE = 100
-const DAY = 86400
 
 const KIND: Record<ConnEvent["kind"], { label: string; icon: LucideIcon; className: string }> = {
   connected: { label: "Connected", icon: CircleCheckIcon, className: "text-success-text" },
@@ -69,123 +84,8 @@ const KIND: Record<ConnEvent["kind"], { label: string; icon: LucideIcon; classNa
   rejected: { label: "Refused", icon: ShieldXIcon, className: "text-destructive-text" },
 }
 
-/** What each kernel refusal usually means, in the words someone fixing it needs. */
-const REFUSAL: Record<ConnRefusal, string> = {
-  "unknown-key": "Its key is not a peer of this network: a removed peer, or a config made for another server",
-  "bad-mac": "Made for a different server key, or not a WireGuard client at all (a scanner)",
-  "bad-source": "A peer sent traffic from an address it is not allowed to use",
-  "bad-response": "A handshake reply that matches nothing this server sent",
-}
-
-const attempts = (e: ConnEvent) => e.count ?? 1
-const sum = (evs: ConnEvent[]) => evs.reduce((n, e) => n + attempts(e), 0)
-const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`
-const hostOf = (endpoint?: string) => (endpoint ?? "").replace(/:\d+$/, "").replace(/^\[|\]$/g, "")
-
-/**
- * A packet from a link-local or multicast IPv6 address is the device's own housekeeping (router and
- * neighbour discovery) sent over the tunnel. WireGuard drops it as coming from an address the peer
- * may not use, but no allowed address could or should let it through, so it is not a problem.
- */
-const LOCAL_SOURCE = /^(fe[89ab][0-9a-f]|ff[0-9a-f]{2}):/i
-const isHarmless = (e: ConnEvent) =>
-  e.kind === "rejected" && e.reason === "bad-source" && LOCAL_SOURCE.test(e.from ?? "")
-
-/**
- * What a refusal from an unknown client most likely was, with the evidence in words. WireGuard says
- * only why it dropped the packet, so the rest is inferred:
- * - "near": the address is one a peer connects from, so probably that device, or another one
- *   behind the same router, with an old config;
- * - "client": a real WireGuard client set up wrongly. An unknown key passed the server-key check,
- *   which only a config for this server can; a wrong server key that comes back later, or retries
- *   for a while, behaves like a client too;
- * - "scan": one short burst from an address no peer uses, the usual internet background noise.
- */
-type Verdict =
-  | { kind: "near"; peer: Peer; text: string }
-  | { kind: "gone"; name: string; text: string }
-  | { kind: "client" | "scan"; text: string }
-
-/** Retrying for this long, at least three times, is how a WireGuard client behaves, not a probe. */
-const CLIENT_BURST = 15
-/** Coming back after this long is a device that keeps trying, not a single probe. */
-const CLIENT_RETURN = 1800
-
-function makeDiagnose(log: ConnLog, state: AppState, status?: Status) {
-  const byId = new Map(state.peers.map((p) => [p.id, p]))
-  /** a live peer, or the name of a deleted one, by an address it connected from */
-  const peerAt = new Map<string, Peer | string>()
-  // oldest first, so the latest peer seen at an address wins
-  for (const e of [...log.events].reverse()) {
-    if (e.kind === "rejected" || !e.peer_id) continue
-    const p = byId.get(e.peer_id) ?? e.peer
-    if (p) for (const ep of [e.endpoint, e.from]) if (ep) peerAt.set(hostOf(ep), p)
-  }
-  for (const p of state.peers) {
-    const ep = status?.peers[p.public_key]?.endpoint
-    if (ep) peerAt.set(hostOf(ep), p)
-  }
-  const tries = new Map<string, ConnEvent[]>()
-  for (const e of log.events) {
-    if (e.kind !== "rejected" || e.peer_id || !e.endpoint) continue
-    const h = hostOf(e.endpoint)
-    if (!tries.has(h)) tries.set(h, [])
-    tries.get(h)!.push(e)
-  }
-
-  return (e: ConnEvent): Verdict | undefined => {
-    if (e.kind !== "rejected" || e.peer_id || !e.endpoint) return undefined
-    if (e.reason !== "unknown-key" && e.reason !== "bad-mac") return undefined
-    const wrongKey =
-      e.reason === "unknown-key" ? "with a key that is no longer a peer here" : "set up with a different server key"
-    const host = hostOf(e.endpoint)
-    const peer = peerAt.get(host)
-    if (typeof peer === "string")
-      return {
-        kind: "gone",
-        name: peer,
-        text: `Probably ${peer}, which was removed from this server, or another device behind the same router: it still has a tunnel ${wrongKey}. Delete that tunnel on the device, or re-import a current config.`,
-      }
-    if (peer)
-      return {
-        kind: "near",
-        peer,
-        text: `Probably ${peer.name}, or another device behind the same router, ${wrongKey}. Re-import its config.`,
-      }
-    if (e.reason === "unknown-key")
-      return {
-        kind: "client",
-        text: "A WireGuard client set up for this server (it has the server's key), but its own key is not a peer: a removed peer, or a config from before its keys changed.",
-      }
-    const rows = tries.get(host) ?? [e]
-    const over = Math.max(...rows.map((r) => r.at)) - Math.min(...rows.map((r) => r.first ?? r.at))
-    const burst = e.at - (e.first ?? e.at)
-    const like = `, like a WireGuard client: probably a device ${wrongKey}, such as a config for another server.`
-    if (rows.length > 1 && over >= CLIENT_RETURN)
-      return { kind: "client", text: `Tried at ${rows.length} separate times over ${span(over)}${like}` }
-    if (attempts(e) >= 3 && burst >= CLIENT_BURST) return { kind: "client", text: `Retried for ${span(burst)}${like}` }
-    // logged before 0.1.16, repeats have no start time: too little to go on
-    if (e.first === undefined && attempts(e) > 1) return undefined
-    return {
-      kind: "scan",
-      text: `${attempts(e) === 1 ? "A single attempt" : "One short burst"} from an address no peer uses: probably an internet scanner. Nothing to do.`,
-    }
-  }
-}
-type Diagnose = ReturnType<typeof makeDiagnose>
-
 const clock = (ts: number) =>
   new Date(ts * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" })
-
-/** "45 min", "2 h 5 min", "3 d 4 h". */
-function span(sec: number) {
-  const m = Math.round(sec / 60)
-  if (m < 1) return "under a minute"
-  if (m < 60) return `${m} min`
-  const h = Math.floor(m / 60)
-  if (h < 24) return m % 60 ? `${h} h ${m % 60} min` : `${h} h`
-  return h % 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : `${Math.floor(h / 24)} d`
-}
 
 /** "Today, Dec 15", "Yesterday, Dec 14", or "Sat, Dec 12" (with the year once it is not this year). */
 function dayLabel(ts: number) {
@@ -203,23 +103,6 @@ function dayLabel(ts: number) {
     year: d.getFullYear() === today.getFullYear() ? undefined : "numeric",
   })
 }
-
-/** The second line of a row. Routine events need none, which keeps them to one line. */
-function detail(e: ConnEvent): string {
-  switch (e.kind) {
-    case "roamed":
-      return e.from ? `Was ${e.from}` : ""
-    case "rejected":
-      if (isHarmless(e)) return `Sent from ${e.from}: IPv6 housekeeping the device sends by itself. Harmless.`
-      if (e.reason === "bad-source" && e.from) return `Sent from ${e.from}, which is not its address`
-      return e.reason ? REFUSAL[e.reason] : "Refused by WireGuard"
-    default:
-      return ""
-  }
-}
-
-/** Refusals that need nothing doing: scans, and a peer's own link-local IPv6 packets. */
-const ignorable = (e: ConnEvent, diagnose: Diagnose) => isHarmless(e) || diagnose(e)?.kind === "scan"
 
 /**
  * Whether a row belongs in the view. A search that names one peer (peerId) also finds the refusals
@@ -390,272 +273,15 @@ function LimitRow({ log }: { log: ConnLog }) {
   )
 }
 
-// ----------------------------------------------------------------------------- summaries
-
 // ----------------------------------------------------------------------------- open problems
 
-type ProblemKind = "old-config" | "deleted" | "client" | "source" | "quiet" | "flapping"
-/** "act": the admin can fix it; "watch": worth knowing, may need a look at the device */
-type Tone = "act" | "watch"
-
-/** One thing that needs a look, per source: a peer, a deleted peer, or an address no peer uses. */
-type Problem = {
-  key: string
-  kind: ProblemKind
-  title: string
-  /** what to do, first: the line someone scanning the cards reads */
-  fix: string
-  /** why the page thinks so */
-  cause: string
-  /** the counts and times it rests on */
-  evidence: string
-  /** the log rows behind it, newest first, shown on the card */
-  events: ConnEvent[]
-  last: number
-  /** the log view that holds the evidence */
-  filter: Filter
-  search: string
-  peer?: Peer
-  /** the fix this page can do itself */
-  action?: "config" | "edit"
-  /** for "edit": the address its traffic came from, which its networks should cover */
-  from?: string
-}
-
-const PROBLEM: Record<ProblemKind, { label: string; tone: Tone; icon: LucideIcon }> = {
-  "old-config": { label: "Old config", tone: "act", icon: KeyRoundIcon },
-  deleted: { label: "Deleted peer still trying", tone: "act", icon: UserXIcon },
-  source: { label: "Wrong source address", tone: "act", icon: NetworkIcon },
-  quiet: { label: "Gone quiet", tone: "watch", icon: CircleMinusIcon },
-  client: { label: "Misconfigured client", tone: "watch", icon: CircleQuestionMarkIcon },
-  flapping: { label: "Address keeps changing", tone: "watch", icon: ArrowRightLeftIcon },
-}
-
-/** Needs action: a kind the admin fixes, or any problem this page has a fix for. */
-const actionable = (p: Problem) => PROBLEM[p.kind].tone === "act" || !!p.action
-
-/** A peer with at least this many sessions, silent this many times its usual gap (and over a day), has gone quiet. */
-const QUIET_MIN_SESSIONS = 3
-const QUIET_FACTOR = 3
-/** This many address changes within an hour is one device fighting another for the peer. */
-const FLAP_CHANGES = 4
-const HOUR = 3600
-
-/** "1 refusal (4 attempts)", or just "4 attempts" when each row is one */
-function countText(evs: ConnEvent[]) {
-  const n = sum(evs)
-  return n === evs.length ? plural(n, "attempt") : `${plural(evs.length, "refusal")} (${plural(n, "attempt")})`
-}
-
-/** "a and b", "a, b and c" */
-const listText = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`)
-
-/** The usual LAN around an IPv4 address ("192.168.88.15" → "192.168.88.0/24"); none for IPv6. */
-function networkOf(ip: string) {
-  const m = /^(\d+)\.(\d+)\.(\d+)\.\d+$/.exec(ip)
-  return m ? `${m[1]}.${m[2]}.${m[3]}.0/24` : undefined
-}
-
-/** A refusal that proves the tunnel was up: data from the peer, dropped for its source address. */
-const provesSession = (e: ConnEvent) => e.kind === "rejected" && e.reason === "bad-source" && !!e.peer_id
-
-/**
- * The open problems, the fixable ones first. Everything clears by itself: a refusal after a day
- * without new attempts (or, for an old config, once the peer connects again), a quiet peer when it
- * connects, a flapping one after an hour without changes. The cards and the peer summary both
- * read this.
- */
-function findProblems(log: ConnLog, state: AppState, status: Status | undefined, diagnose: Diagnose): Problem[] {
-  const now = Math.floor(Date.now() / 1000)
-  const byId = new Map(state.peers.map((p) => [p.id, p]))
-  const connectedAfter = (peerId: string, t: number) =>
-    log.events.some((e) => e.peer_id === peerId && e.kind === "connected" && e.at > t)
-  const out: Problem[] = []
-
-  // refusals worth a look in the last day, one problem per source; events are newest first
-  type Source = Omit<Problem, "evidence" | "last" | "filter" | "events">
-  const groups = new Map<string, { source: Source; evs: ConnEvent[] }>()
-  for (const e of log.events) {
-    if (e.kind !== "rejected" || e.at < now - DAY || ignorable(e, diagnose)) continue
-    const v = diagnose(e)
-    const host = hostOf(e.endpoint)
-    let source: Source
-    if (e.peer_id) {
-      const peer = byId.get(e.peer_id)
-      const title = peer?.name ?? e.peer ?? host
-      source =
-        e.reason === "bad-source" && e.from
-          ? {
-              key: `source:${e.peer_id}`,
-              kind: "source",
-              title,
-              peer,
-              search: title,
-              action: "edit",
-              from: e.from,
-              fix: `If ${e.from} is on a network behind ${title}, add that network to the peer`,
-              cause: `Its tunnel works, but it sent traffic from ${e.from}, which is not one of its allowed addresses, so WireGuard dropped it.`,
-            }
-          : {
-              key: `source:${e.peer_id}`,
-              kind: "source",
-              title,
-              peer,
-              search: title,
-              fix: "Check the peer",
-              cause: detail(e),
-            }
-    } else if (v?.kind === "near") {
-      const peer = v.peer
-      source = {
-        key: `near:${peer.id}`,
-        kind: "old-config",
-        title: peer.name,
-        peer,
-        search: peer.name,
-        action: "config",
-        fix: `Re-import the config on ${peer.name}`,
-        cause:
-          e.reason === "unknown-key"
-            ? "Handshakes from the address it uses are refused: they carry a key that is no longer a peer here. It is this device, or another one behind the same router."
-            : "Handshakes from the address it uses are refused: they are made for a different server key. It is this device, or another one behind the same router.",
-      }
-    } else if (v?.kind === "gone") {
-      source = {
-        key: `gone:${v.name}`,
-        kind: "deleted",
-        title: v.name,
-        search: host,
-        fix: `Delete the old tunnel on the device that was ${v.name}`,
-        cause: `${v.name} was removed from this server, but a device at its address (or behind the same router) still has its tunnel and keeps trying.`,
-      }
-    } else {
-      source = {
-        key: `host:${host}`,
-        kind: "client",
-        title: host,
-        search: host,
-        fix: "If you know this device, re-import its config; if not, there is nothing to do",
-        cause: v?.text ?? detail(e),
-      }
-    }
-    const g = groups.get(source.key)
-    if (g) g.evs.push(e)
-    else groups.set(source.key, { source, evs: [e] })
-  }
-  for (const { source, evs } of groups.values()) {
-    const last = evs[0].at
-    // an old config is fixed once the peer makes a fresh connection after the last refusal
-    if (source.kind === "old-config" && source.peer && connectedAfter(source.peer.id, last)) continue
-    const first = Math.min(...evs.map((e) => e.first ?? e.at))
-    out.push({
-      ...source,
-      filter: "refused",
-      last,
-      events: evs,
-      evidence: `${countText(evs)}${last - first >= 60 ? ` over ${span(last - first)}` : ""}, latest ${ago(last, now)}`,
-    })
-  }
-
-  for (const p of state.peers) {
-    if (!p.enabled) continue
-    const mine = log.events.filter((e) => e.peer_id === p.id && (e.kind !== "rejected" || provesSession(e)))
-    const handshake = status?.peers[p.public_key]?.handshake ?? 0
-    const online = handshake > 0 && now - handshake < 180
-
-    // gone quiet: silent far longer than its usual rhythm
-    const starts = mine
-      .filter((e) => e.kind === "connected")
-      .map((e) => e.at)
-      .sort((x, y) => x - y)
-    // a peer that already has a problem card is not quiet: that card says what it is doing
-    const covered = out.some((x) => x.peer?.id === p.id)
-    if (!online && !covered && starts.length >= QUIET_MIN_SESSIONS) {
-      const gaps = starts
-        .slice(1)
-        .map((t, i) => t - starts[i])
-        .sort((x, y) => x - y)
-      const usual = gaps[Math.floor(gaps.length / 2)]
-      const lastOk = Math.max(handshake, ...mine.map((e) => e.at))
-      const silent = now - lastOk
-      // its last real sign of life may say why it stopped (link-local noise proves the tunnel was
-      // up, but says nothing about what is wrong)
-      const lastSign = mine.find((e) => !isHarmless(e))
-      // handshakes refused since then: it is reaching the server with the wrong keys
-      const refusedSince = log.events.find((e) => {
-        if (e.kind !== "rejected" || e.at <= lastOk) return false
-        const v = diagnose(e)
-        return v?.kind === "near" && v.peer.id === p.id
-      })
-      if (silent > Math.max(DAY, QUIET_FACTOR * usual)) {
-        const base = {
-          key: `quiet:${p.id}`,
-          kind: "quiet" as const,
-          title: p.name,
-          peer: p,
-          filter: "all" as const,
-          search: p.name,
-          last: lastOk,
-          evidence: `usually every ${span(usual)}, nothing working for ${span(silent)}`,
-        }
-        if (refusedSince)
-          out.push({
-            ...base,
-            action: "config",
-            events: [refusedSince, ...mine.slice(0, 2)],
-            fix: `Re-import the config on ${p.name}`,
-            cause: `It still reaches the server, but its handshakes are refused, the latest ${ago(refusedSince.at, now)}: its config has old keys.`,
-          })
-        else if (lastSign && provesSession(lastSign) && lastSign.from)
-          out.push({
-            ...base,
-            action: "edit",
-            from: lastSign.from,
-            events: mine.slice(0, 3),
-            fix: `If ${lastSign.from} is on a network behind ${p.name}, add that network to the peer`,
-            cause: `Its last traffic, ${ago(lastSign.at, now)}, came from ${lastSign.from}, which is not one of its allowed addresses, so WireGuard dropped it.`,
-          })
-        else
-          out.push({
-            ...base,
-            events: mine.slice(0, 3),
-            fix: `Check that ${p.name} is on, online and has its tunnel switched on`,
-            cause: `It usually connects every ${span(usual)}, but nothing has come from it for ${span(silent)}.`,
-          })
-      }
-    }
-
-    // address keeps changing: two devices with one config, or a router with two internet links
-    const moves = mine.filter((e) => e.kind === "roamed")
-    if (moves.length && now - moves[0].at < HOUR) {
-      const burst = moves.filter((e) => e.at >= moves[0].at - HOUR)
-      if (burst.length >= FLAP_CHANGES) {
-        const hosts = [
-          ...new Set(
-            burst
-              .flatMap((e) => [e.endpoint, e.from])
-              .filter((x): x is string => !!x)
-              .map(hostOf),
-          ),
-        ]
-        out.push({
-          key: `flap:${p.id}`,
-          kind: "flapping",
-          title: p.name,
-          peer: p,
-          filter: "moved",
-          search: p.name,
-          last: moves[0].at,
-          events: burst,
-          fix: `Give each device that uses ${p.name}'s config its own peer`,
-          cause: `Its address keeps switching between ${listText(hosts.slice(0, 3))}: usually one config on two devices, which take the tunnel from each other, or a router with two internet links.`,
-          evidence: `${plural(burst.length, "change")} over ${span(moves[0].at - burst[burst.length - 1].at)}, the latest ${ago(moves[0].at, now)}`,
-        })
-      }
-    }
-  }
-
-  return out.sort((x, y) => Number(actionable(y)) - Number(actionable(x)) || y.last - x.last)
+const PROBLEM: Record<ProblemKind, { label: string; icon: LucideIcon }> = {
+  "old-config": { label: "Old config", icon: KeyRoundIcon },
+  deleted: { label: "Deleted peer still trying", icon: UserXIcon },
+  source: { label: "Wrong source address", icon: NetworkIcon },
+  quiet: { label: "Gone quiet", icon: CircleMinusIcon },
+  client: { label: "Misconfigured client", icon: CircleQuestionMarkIcon },
+  flapping: { label: "Address keeps changing", icon: ArrowRightLeftIcon },
 }
 
 /** The fix this page can do itself; the others are on the device, and the card says so. */
@@ -678,7 +304,7 @@ function FixButton({ problem }: { problem: Problem }) {
           lan: problem.from
             ? {
                 why: `Its traffic came from ${problem.from}, which none of its addresses or networks cover. If that address is on a network behind ${peer.name}, add the network here.`,
-                suggest: networkOf(problem.from),
+                suggest: problem.suggest,
               }
             : undefined,
         })

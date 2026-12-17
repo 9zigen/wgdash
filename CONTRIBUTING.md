@@ -24,7 +24,7 @@ of your test setup. It is git-ignored, and the pre-commit hook refuses to commit
 | Command       | What it does                                                                 |
 | ------------- | ---------------------------------------------------------------------------- |
 | `make lint`   | gofmt, `go vet`, Prettier, the TypeScript type check, shell syntax           |
-| `make test`   | `go vet`, `go test` (with an `nft -c` syntax check if nft is installed), tsc |
+| `make test`   | `go vet`, `go test` (with an `nft -c` syntax check if nft is installed), tsc, Vitest |
 | `make check`  | both of the above                                                            |
 | `make format` | rewrites Go and frontend sources in the project style                        |
 

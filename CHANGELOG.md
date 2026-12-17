@@ -3,6 +3,14 @@
 Release notes for wgdash. The dashboard shows a new version's section before you update, and the
 running version's section afterward.
 
+## v0.1.20
+
+- An **old config** card no longer asks you to re-import a peer that is connected right now. Refusals from its address while it is online now read as another device behind the same router (or a second copy of its config) trying too, under Worth knowing.
+- A peer in a long session is no longer shown as **gone quiet** while the live status is still loading or could not load.
+- **Edit peer** offers to add a network only when the traffic came from a private address (such as 192.168.88.15). Traffic from a public address now asks you to turn on NAT for the tunnel on the device, and an address of the VPN itself asks you to check its routing.
+- Traffic the server dropped for its source address, but could not tie to a peer, no longer says to re-import a config.
+- The Activity tab's diagnosis now has its own tests, run by `make test` and in CI.
+
 ## v0.1.19
 
 - The Activity tab opens on **open problems**, one card per source, in two groups:

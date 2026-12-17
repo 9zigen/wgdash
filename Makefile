@@ -37,6 +37,7 @@ test:
 	go vet ./...
 	go test ./...
 	cd web && npm run typecheck
+	cd web && npm test
 
 ## lint: formatting and static checks only (no tests) – what the pre-commit hook and CI enforce
 lint: web/node_modules
@@ -50,6 +51,7 @@ lint: web/node_modules
 ## check: lint plus the tests
 check: lint
 	go test ./...
+	cd web && npm test
 
 ## format: rewrite Go and frontend sources in the project style
 format: web/node_modules
