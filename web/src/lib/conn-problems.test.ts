@@ -124,8 +124,10 @@ describe("findProblems", () => {
         from: "203.0.113.7:51820",
       })
       const ps = problems(log(...l.events, moved), state(phone), status({ p1: { ago: 2 * D } }))
-      expect(ps[0]).toMatchObject({ kind: "maybe-old-config", peer: phone })
-      expect(ps[0].action).toBeUndefined()
+      // the peer is down, so the likeliest fix is offered, without an "if"
+      expect(ps[0]).toMatchObject({ kind: "maybe-old-config", peer: phone, action: "config" })
+      expect(ps[0].fix).toMatch(/^Re-import the config on Phone: it has not connected for 1 d 23 h$/)
+      expect(ps[0].clears).toMatch(/^Clears when Phone connects/)
       expect(ps[0].cause).toMatch(/used another address since/)
     })
 
@@ -239,6 +241,17 @@ describe("findProblems", () => {
     expect(ps).toHaveLength(1)
     expect(ps[0]).toMatchObject({ kind: "client", title: "2 addresses", search: "" })
     expect(ps[0].cause).toMatch(/192\.0\.2\.3 and 192\.0\.2\.4/)
+  })
+
+  it("leaves the device's own IPv6 noise out of a card's evidence", () => {
+    const sessions = [connected(phone, NOW - 7 * D), connected(phone, NOW - 6 * D), connected(phone, NOW - 5 * D)]
+    const drop = (from: string, at: number) =>
+      refused(at, "203.0.113.7:51820", "bad-source", { peer_id: "p1", peer: "Phone", from })
+    const l = log(...sessions, drop("192.168.88.15", NOW - 5 * D + 60), drop("fe80::1", NOW - 5 * D + 120))
+    const [p] = problems(l, state(phone), status({ p1: { ago: 5 * D } }))
+    expect(p.kind).toBe("source")
+    expect(p.events[0].from).toBe("192.168.88.15")
+    expect(p.events.some((e) => e.from === "fe80::1")).toBe(false)
   })
 
   it("says when each card clears", () => {

@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import {
   ArrowLeftIcon,
   ArrowRightLeftIcon,
+  CheckIcon,
   ChevronDownIcon,
   CircleCheckIcon,
   CircleMinusIcon,
@@ -29,6 +30,7 @@ import { lastSeen, peerState, seenText, StatusDot, toneText } from "@/components
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -45,6 +47,7 @@ import {
   useConnLog,
 } from "@/lib/api"
 import {
+  isOnline,
   actionable,
   attempts,
   DAY,
@@ -381,21 +384,20 @@ function ProblemCard({ problem, onOpenLog }: { problem: Problem; onOpenLog: () =
             >
               <k.icon className="size-3.5 shrink-0" aria-hidden />
               {k.label}
+              <span className="sr-only">:</span>
             </span>
             <span className="[overflow-wrap:anywhere] text-muted-foreground">{problem.title}</span>
           </p>
-          <p className="font-medium text-pretty">
-            {problem.fix}.{" "}
-            <button
-              type="button"
-              className="rounded-sm font-normal text-muted-foreground underline decoration-current/40 decoration-dotted underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:hidden"
-              aria-expanded={why}
-              aria-controls={causeId}
-              onClick={() => setWhy((w) => !w)}
-            >
-              {why ? "Less" : "Why?"}
-            </button>
-          </p>
+          <p className="font-medium text-pretty">{problem.fix}.</p>
+          <button
+            type="button"
+            className="justify-self-start rounded-sm text-sm font-normal text-muted-foreground underline decoration-current/40 decoration-dotted underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring sm:hidden"
+            aria-expanded={why}
+            aria-controls={causeId}
+            onClick={() => setWhy((w) => !w)}
+          >
+            {why ? "Less" : "Why?"}
+          </button>
           <p id={causeId} className={cn("leading-relaxed text-pretty text-muted-foreground", !why && "max-sm:hidden")}>
             {problem.cause}
           </p>
@@ -508,7 +510,7 @@ function ProblemGroup({
 function StatusLine({ log, diagnose, onHarmless }: { log: ConnLog; diagnose: Diagnose; onHarmless: () => void }) {
   const since = Date.now() / 1000 - DAY
   const recent = log.events.filter((e) => e.at >= since)
-  const harmless = recent.filter((e) => e.kind === "rejected" && ignorable(e, diagnose)).length
+  const harmless = sum(recent.filter((e) => e.kind === "rejected" && ignorable(e, diagnose)))
   const connects = recent.filter((e) => e.kind === "connected").length
   const moves = recent.filter((e) => e.kind === "roamed").length
   return (
@@ -587,8 +589,9 @@ function PeerSummary({
   let action: React.ReactNode = null
   if (problem) {
     // the same fix as its card, so there is one answer and nothing to go and find
-    fix = `${problem.fix}.`
-    text = problem.clears
+    // the state line above already says how long it has been down
+    fix = `${problem.fix.replace(/: it has not connected for .*$/, "")}.`
+    text = `${problem.cause} ${problem.clears}`
     action = <FixButton problem={problem} />
   } else if (own.length) {
     const last = own[0]
@@ -907,9 +910,12 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
   const events = count(filter)
   const items = filter === "all" ? fold(events) : events.map((e) => ({ e }))
   const visible = items.slice(0, shown)
+  // attempts, the unit the cards and the line under the title count in
   const refusedRows = count("refused")
-  const harmlessRows = count("harmless").length
-  const movedRows = count("moved").length
+  const refusedN = sum(refusedRows)
+  const harmlessN = sum(count("harmless"))
+  const movedN = count("moved").length
+  const span24 = day ? "in the last 24 hours" : "in the whole log"
   const refusedRecently = refusedRows.some((e) => e.at >= Date.now() / 1000 - DAY)
   const filtered = filter !== "all" || q !== ""
   /** typing replaces the history entry; anything else adds one, so Back undoes it */
@@ -959,7 +965,11 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
         {[
           { title: "Needs action", problems: acting },
           // the watch list waits on a phone, where the screen is short; the fixes come first
-          { title: "Worth knowing", problems: watching, fold: true },
+          {
+            title: "Worth knowing",
+            problems: watching,
+            fold: acting.length > 0 && !watching.some((p) => p.peer && !isOnline(p.peer, status)),
+          },
         ].map((g) => (
           <ProblemGroup
             key={g.title}
@@ -985,7 +995,9 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
                   {ago(updated, Math.floor(Date.now() / 1000))}.
                 </span>
               ) : (
-                <span className="tabular-nums">Updated {ago(updated, Math.floor(Date.now() / 1000))}.</span>
+                <span className="whitespace-nowrap tabular-nums">
+                  Updated {ago(updated, Math.floor(Date.now() / 1000))}.
+                </span>
               )}
             </p>
           </div>
@@ -1045,48 +1057,31 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
             <ToggleGroupItem
               value="refused"
               className={option}
-              aria-label={`Refused, ${plural(refusedRows.length, "row")} in the log${refusedRecently ? ", some in the last 24 hours" : ""}`}
+              aria-label={`Refused, ${plural(refusedN, "attempt")} ${span24}${!day && refusedRecently ? ", some in the last 24 hours" : ""}`}
             >
               Refused
               {refusedRecently && <span aria-hidden className="size-1.5 rounded-full bg-destructive" />}
-              {refusedRows.length > 0 && (
-                <span className="count text-muted-foreground tabular-nums">{refusedRows.length.toLocaleString()}</span>
+              {refusedN > 0 && (
+                <span className="count text-muted-foreground tabular-nums">{refusedN.toLocaleString()}</span>
               )}
             </ToggleGroupItem>
             <ToggleGroupItem
               value="harmless"
               className={option}
-              aria-label={`Harmless, ${plural(harmlessRows, "row")} in the log`}
+              aria-label={`Harmless, ${plural(harmlessN, "attempt")} ${span24}`}
             >
               Harmless
-              {harmlessRows > 0 && (
-                <span className="count text-muted-foreground tabular-nums">{harmlessRows.toLocaleString()}</span>
+              {harmlessN > 0 && (
+                <span className="count text-muted-foreground tabular-nums">{harmlessN.toLocaleString()}</span>
               )}
             </ToggleGroupItem>
             <ToggleGroupItem
               value="moved"
               className={option}
-              aria-label={`New address, ${plural(movedRows, "row")} in the log`}
+              aria-label={`New address, ${plural(movedN, "change")} ${span24}`}
             >
               New address
-              {movedRows > 0 && <span className="count text-muted-foreground tabular-nums">{movedRows}</span>}
-            </ToggleGroupItem>
-          </ToggleGroup>
-          {/* the window for the rows and the counts above them, the same as the line under the title */}
-          <ToggleGroup
-            type="single"
-            variant="outline"
-            size="sm"
-            value={day ? "day" : "all"}
-            onValueChange={(v) => v && setView(filter, query, { day: v === "day" })}
-            aria-label="Time span"
-            className="max-sm:w-full max-sm:gap-1.5 max-sm:shadow-none"
-          >
-            <ToggleGroupItem value="day" className={option}>
-              Last 24 hours
-            </ToggleGroupItem>
-            <ToggleGroupItem value="all" className={option}>
-              Whole log
+              {movedN > 0 && <span className="count text-muted-foreground tabular-nums">{movedN}</span>}
             </ToggleGroupItem>
           </ToggleGroup>
           {back && (
@@ -1099,16 +1094,43 @@ export function ActivityPage({ state, status }: { state: AppState; status?: Stat
                   : `Back to ${FILTER_NAME[back.filter]}`}
             </Button>
           )}
-          <div className="relative w-full sm:ml-auto sm:w-64">
-            <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              type="search"
-              value={query}
-              onChange={(e) => setView(filter, e.target.value, { typing: true })}
-              placeholder="Peer, network or address"
-              aria-label="Filter by peer, network or address"
-              className={cn(control, "pl-8")}
-            />
+          {/* the window for the rows and the counts, the same as the line under the title */}
+          <div className="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className={cn(control, "shrink-0")}
+                  aria-label={`Time span: ${day ? "last 24 hours" : "whole log"}`}
+                >
+                  {day ? "24 h" : "All time"}
+                  <ChevronDownIcon />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {[
+                  { on: true, label: "Last 24 hours" },
+                  { on: false, label: "Whole log" },
+                ].map((o) => (
+                  <DropdownMenuItem key={o.label} onSelect={() => setView(filter, query, { day: o.on })}>
+                    <CheckIcon className={cn(day !== o.on && "invisible")} aria-hidden />
+                    {o.label}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <div className="relative w-full sm:w-64">
+              <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                type="search"
+                value={query}
+                onChange={(e) => setView(filter, e.target.value, { typing: true })}
+                placeholder="Peer, network or address"
+                aria-label="Filter by peer, network or address"
+                className={cn(control, "pl-8")}
+              />
+            </div>
           </div>
         </div>
         {named.length === 1 && (

@@ -4,7 +4,6 @@
  * the live status, so they can be tested without a page.
  */
 import type { AppState, ConnEvent, ConnLog, ConnRefusal, Network, Peer, Status } from "@/lib/api"
-import { ago } from "@/lib/format"
 
 /** "moved" is a peer's address changing while connected. */
 export type Filter = "all" | "refused" | "harmless" | "moved"
@@ -53,7 +52,7 @@ export function detail(e: ConnEvent): string {
     case "roamed":
       return e.from ? `Was ${e.from}` : ""
     case "rejected":
-      if (isHarmless(e)) return `Sent from ${e.from}: IPv6 housekeeping the device sends by itself. Harmless.`
+      if (isHarmless(e)) return `Sent from ${e.from}: IPv6 housekeeping the device sends by itself.`
       if (e.reason === "bad-source" && e.from) return `Sent from ${e.from}, which is not its address`
       return e.reason ? REFUSAL[e.reason] : "Refused by WireGuard"
     default:
@@ -337,6 +336,14 @@ export function findProblems(
 ): Problem[] {
   const byId = new Map(state.peers.map((p) => [p.id, p]))
   const netOf = (p: Peer) => state.networks.find((n) => n.id === p.network_id)
+  /** "2 d 4 h ago": one style for how long ago, like the spans on the same cards */
+  const since = (t: number) => `${span(now - t)} ago`
+  /** when a peer last worked: its handshake, or the log's last sign of a live tunnel */
+  const lastWorked = (p: Peer) =>
+    Math.max(
+      status?.peers[p.public_key]?.handshake ?? 0,
+      ...log.events.filter((e) => e.peer_id === p.id && (e.kind !== "rejected" || provesSession(e))).map((e) => e.at),
+    )
   const connectedAfter = (peerId: string, t: number) =>
     log.events.some((e) => e.peer_id === peerId && e.kind === "connected" && e.at > t)
   const out: Problem[] = []
@@ -386,7 +393,13 @@ export function findProblems(
         title: peer.name,
         peer,
         search: host,
-        fix: `If ${peer.name} cannot connect, re-import its config there`,
+        // the peer being down settles the "if": then it is the likeliest fix, and this page has it
+        ...(status && !isOnline(peer, status)
+          ? {
+              fix: `Re-import the config on ${peer.name}: it has not connected for ${span(now - lastWorked(peer))}`,
+              action: "config" as const,
+            }
+          : { fix: `If ${peer.name} cannot connect, re-import its config there` }),
         cause: `Handshakes from ${host}, an address ${peer.name} used${v.usedAt ? ` on ${dateText(v.usedAt)}` : ""}, are refused. ${
           v.shared
             ? "Many mobile users share that address (carrier NAT), so they may come from someone else."
@@ -448,7 +461,8 @@ export function findProblems(
   for (const { source, evs } of groups.values()) {
     const last = evs[0].at
     // an old config is fixed once the peer makes a fresh connection after the last refusal
-    if (source.kind === "old-config" && source.peer && connectedAfter(source.peer.id, last)) continue
+    const keys = source.kind === "old-config" || source.kind === "maybe-old-config"
+    if (keys && source.peer && connectedAfter(source.peer.id, last)) continue
     const first = Math.min(...evs.map((e) => e.first ?? e.at))
     const hosts = [...new Set(evs.map((e) => hostOf(e.endpoint)))]
     const merged =
@@ -466,9 +480,9 @@ export function findProblems(
       filter: "refused",
       last,
       events: evs,
-      evidence: `${plural(sum(evs), "attempt")}${last - first >= 60 ? ` over ${span(last - first)}` : ""}, latest ${ago(last, now)}`,
+      evidence: `${plural(sum(evs), "attempt")}${last - first >= 60 ? ` over ${span(last - first)}` : ""}, latest ${since(last)}`,
       clears:
-        source.kind === "old-config" && source.peer
+        keys && source.peer
           ? `Clears when ${source.peer.name} connects, or after a day without new attempts.`
           : "Clears after a day without new attempts.",
     })
@@ -522,9 +536,9 @@ export function findProblems(
             ...base,
             kind: "old-config",
             action: "config",
-            events: [refusedSince, ...mine.slice(0, 2)],
+            events: [refusedSince, ...mine.filter((e) => !isHarmless(e)).slice(0, 2)],
             fix: `Re-import the config on ${p.name}`,
-            cause: `It still reaches the server, but its handshakes are refused, the latest ${ago(refusedSince.at, now)}: its config has old keys.`,
+            cause: `It still reaches the server, but its handshakes are refused, the latest ${since(refusedSince.at)}: its config has old keys.`,
           })
         else if (lastSign && provesSession(lastSign) && lastSign.from) {
           const s = sourceFix(p.name, lastSign.from, netOf(p))
@@ -534,14 +548,14 @@ export function findProblems(
             action: s.action,
             from: lastSign.from,
             suggest: s.suggest,
-            events: mine.slice(0, 3),
+            events: mine.filter((e) => !isHarmless(e)).slice(0, 3),
             fix: s.fix,
-            cause: `Its last traffic, ${ago(lastSign.at, now)}, came from ${lastSign.from}, which is not one of its allowed addresses, so WireGuard dropped it.${s.why ? ` ${s.why}` : ""}`,
+            cause: `Its last traffic, ${since(lastSign.at)}, came from ${lastSign.from}, which is not one of its allowed addresses, so WireGuard dropped it.${s.why ? ` ${s.why}` : ""}`,
           })
         } else
           out.push({
             ...base,
-            events: mine.slice(0, 3),
+            events: mine.filter((e) => !isHarmless(e)).slice(0, 3),
             fix: `Check that ${p.name} is on, online and has its tunnel switched on`,
             cause: `It usually connects every ${span(usual)}, but nothing has come from it for ${span(silent)}.`,
           })
@@ -574,7 +588,7 @@ export function findProblems(
         events: moves,
         fix: `Give each device that uses ${p.name}'s config its own peer`,
         cause: `Its address keeps switching between ${listText(hosts.slice(0, 3))}: usually one config on two devices, which take the tunnel from each other, or a router with two internet links.`,
-        evidence: `${plural(moves.length, "change")} over ${span(moves[0].at - moves[moves.length - 1].at)}, the latest ${ago(moves[0].at, now)}`,
+        evidence: `${plural(moves.length, "change")} over ${span(moves[0].at - moves[moves.length - 1].at)}, the latest ${since(moves[0].at)}`,
         clears: "Clears after a day without a burst of changes.",
       })
     }

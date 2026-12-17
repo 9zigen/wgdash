@@ -3,6 +3,15 @@
 Release notes for wgdash. The dashboard shows a new version's section before you update, and the
 running version's section afterward.
 
+## v0.1.23
+
+- A **Possibly an old config** card for a peer that is down no longer hedges: it says "Re-import the config on Pixel phone: it has not connected for 2 d 16 h", offers **Show config**, and clears when the peer connects.
+- A card's evidence leaves out the device's own IPv6 noise, so its first row is the one that proves the problem.
+- The filters and the line under the title count the same thing, attempts, as the cards do. Times on cards use one style ("2 d 4 h ago").
+- The time range is a small **24 h ▾** menu next to the search, so the filters stand on their own.
+- A peer's summary includes its card's reasoning. On phones, Worth knowing stays open when it holds a card about a peer that is down.
+- Screen readers hear a card's label and peer as two things, and "Why?" is no longer read as part of the fix.
+
 ## v0.1.22
 
 - The Activity log and its filter counts show the **last 24 hours** by default, the same window as the line under the title, so the numbers agree. A **Last 24 hours / Whole log** switch in the toolbar widens it, and cards and peer summaries that rest on older events open the whole log.
