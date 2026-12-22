@@ -100,6 +100,12 @@ func TestRejectsUnsafeText(t *testing.T) {
 	if e := s.Snapshot().Settings.Endpoint; e != "2001:db8::1" {
 		t.Fatalf("endpoint stored as %q", e)
 	}
+	if err := s.UpdateSettings(SettingsInput{Endpoint: ptr("vpn.example.com.")}); err != nil {
+		t.Fatal(err)
+	}
+	if e := s.Snapshot().Settings.Endpoint; e != "vpn.example.com" {
+		t.Fatalf("endpoint stored as %q, want it without the final dot", e)
+	}
 }
 
 func TestIPv6SubnetMustFitHostRange(t *testing.T) {

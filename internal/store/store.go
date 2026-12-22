@@ -1173,7 +1173,9 @@ func (s *Store) UpdateSettings(in SettingsInput) error {
 	return s.mutate(func(st *State) error {
 		if in.Endpoint != nil {
 			// accept a bracketed IPv6 literal; the port always comes from the network
-			st.Settings.Endpoint = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(*in.Endpoint), "["), "]")
+			e := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(*in.Endpoint), "["), "]")
+			// names copied from a DNS zone end in a dot, and not every client can cope with it
+			st.Settings.Endpoint = strings.TrimSuffix(e, ".")
 		}
 		if in.WANIface != nil {
 			v := strings.TrimSpace(*in.WANIface)

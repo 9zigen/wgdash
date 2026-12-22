@@ -3,6 +3,11 @@
 Release notes for wgdash. The dashboard shows a new version's section before you update, and the
 running version's section afterward.
 
+## v0.1.26
+
+- Saving no longer fails with "wg0: cannot create the interface" when `wg0` was created but never set up, for example because wgdash was stopped halfway. wgdash now takes such an interface over. One that has a key, an address or peers, like a wg-quick tunnel, is still left alone.
+- A dot at the end of the public endpoint (`vpn.example.com.`) is dropped when you save it, since not every WireGuard client accepts it. If you exported configs with the dot, re-import them or fix the endpoint on the device.
+
 ## v0.1.25
 
 - The Activity headline leads with peers that cannot connect ("2 peers down · 2 to watch"), and their cards come first. A card counts as a peer down when it is about one of your peers failing to connect (old config, possibly an old config, wrong source address, gone quiet) and that peer is not online now. Cards keep their own amber or red.

@@ -290,7 +290,7 @@ Set these in `/etc/default/wgdash` and restart the service.
 
 ## Troubleshooting
 
-**"wg0: cannot create the interface … not managed by wgdash".** An interface with that name existed before wgdash, and wgdash left it alone. Either stop the old tunnel (`sudo systemctl disable --now wg-quick@wg0`, then click the re-apply button in the dashboard), or keep it and give the wgdash network a different interface name, port and subnet under **Networks**. New installs avoid this automatically.
+**"wg0: cannot create the interface … not managed by wgdash".** Something else already uses that interface name, so wgdash left it alone. (If the interface was created but never set up, wgdash takes it over by itself.) Either stop the old tunnel (`sudo systemctl disable --now wg-quick@wg0`, then click the re-apply button in the dashboard), or keep it and give the wgdash network a different interface name, port and subnet under **Networks**. New installs avoid this automatically.
 
 **Peers connect but nothing is forwarded.** If the host runs another firewall with a `drop` policy on forwarding (ufw, firewalld, Docker), that firewall must allow the traffic too. An accept in wgdash's chain can't override a drop in another chain. For ufw: `ufw route allow in on wg0` and `ufw allow 51820/udp`.
 

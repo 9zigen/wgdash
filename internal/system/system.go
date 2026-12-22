@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -268,6 +269,39 @@ func (s *System) managedIfaces() map[string]bool {
 	return res
 }
 
+// isAbandoned reports whether iface is a WireGuard interface that was created but never set up.
+// We leave one behind ourselves if we are stopped right after "ip link add", before marking it.
+func isAbandoned(iface string) bool {
+	link, err := run("", "ip", "-j", "-d", "address", "show", "dev", iface)
+	if err != nil {
+		return false
+	}
+	dump, err := run("", "wg", "show", iface, "dump")
+	return err == nil && neverSetUp(link, dump)
+}
+
+// neverSetUp makes the call for isAbandoned. When in doubt it says no: somebody may be using it.
+func neverSetUp(link, dump string) bool {
+	// no private key, no public key, no port, no fwmark, and no peers on the lines below
+	if strings.TrimSpace(dump) != "(none)\t(none)\t0\toff" {
+		return false
+	}
+	var links []struct {
+		Alias string            `json:"ifalias"`
+		Flags []string          `json:"flags"`
+		Addrs []json.RawMessage `json:"addr_info"`
+		Info  struct {
+			Kind string `json:"info_kind"`
+		} `json:"linkinfo"`
+	}
+	if json.Unmarshal([]byte(link), &links) != nil || len(links) != 1 {
+		return false
+	}
+	l := links[0]
+	down := len(l.Flags) > 0 && !slices.Contains(l.Flags, "UP")
+	return l.Info.Kind == "wireguard" && l.Alias == "" && down && len(l.Addrs) == 0
+}
+
 // Apply brings the host in line with st. It returns a list of errors (empty = ok).
 func (s *System) Apply(st *store.State) []string {
 	errs := []string{}
@@ -303,8 +337,9 @@ func (s *System) Apply(st *store.State) []string {
 			add(err)
 			continue
 		}
-		if !existing[n.Iface] {
-			// never take over an interface we did not create (e.g. an existing wg-quick tunnel)
+		// an existing interface that isn't ours (say, a wg-quick tunnel) stays as it is, unless it
+		// was never set up: then nobody will miss it, and we carry on as if we had just created it
+		if !existing[n.Iface] && !isAbandoned(n.Iface) {
 			if err := runv([]string{"ip", "link", "add", "dev", n.Iface, "type", "wireguard"}); err != nil {
 				errs = append(errs, fmt.Sprintf("%s: cannot create the interface – if an interface with this name already "+
 					"exists it is not managed by wgdash and was left untouched; rename the network's interface or remove "+
