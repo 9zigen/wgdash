@@ -22,7 +22,7 @@ import { cn } from "@/lib/utils"
 // addresses. They run left to right, and top to bottom on a phone.
 
 const shorten = (list: string[]) =>
-  list.length > 3 ? `${list.slice(0, 2).join(", ")} +${list.length - 2} more` : list.join(", ")
+  list.length > 3 ? `${list.slice(0, 2).join(", ")} +${list.length - 2}\u00a0more` : list.join(", ")
 
 function Tile({ icon: Icon, className }: { icon: LucideIcon; className?: string }) {
   return (
@@ -79,6 +79,18 @@ function Arrow({
   )
 }
 
+/** Shown instead of a picture when nobody gets through. */
+function Closed({ title, className, children }: { title: string; className?: string; children: React.ReactNode }) {
+  return (
+    <div role="status" className={cn("flex items-center gap-3 rounded-lg bg-sunk p-3", className)}>
+      <Tile icon={ShieldXIcon} className="text-warning-text" />
+      <p className="text-xs leading-relaxed">
+        <span className="font-medium">{title}</span> {children}
+      </p>
+    </div>
+  )
+}
+
 function Diagram({ label, className, children }: { label: string; className: string; children: React.ReactNode }) {
   return (
     <div role="img" aria-label={label} className={cn("grid gap-2 rounded-lg bg-sunk p-3 sm:items-center", className)}>
@@ -96,7 +108,8 @@ export function LanDiagram({
   peer,
   name,
   subnets,
-  nat,
+  nat: masquerade,
+  accepts,
 }: {
   state: AppState
   networkId: string
@@ -104,7 +117,12 @@ export function LanDiagram({
   name: string
   subnets: string[]
   nat: boolean
+  /** The gateway's AllowedIPs, when they are typed by hand. */
+  accepts?: string[]
 }) {
+  const visitor = visitorFor(state, networkId, peer?.id, accepts)
+  // the config of an exit peer translates its own network in any mode, for the way to the internet
+  const nat = masquerade || (!!peer?.is_exit && visitor?.peer.network_id === networkId)
   // the address changes hands when the mode is switched, but stays put when the form just opened
   const [shown, setShown] = React.useState(nat)
   const [switched, setSwitched] = React.useState(false)
@@ -116,20 +134,27 @@ export function LanDiagram({
   if (lanClosed(state, networkId)) {
     const net = state.networks.find((n) => n.id === networkId)?.name
     return (
-      <div role="status" className="flex items-center gap-3 rounded-lg bg-sunk p-3">
-        <Tile icon={ShieldXIcon} className="text-warning-text" />
-        <p className="text-xs leading-relaxed">
-          <span className="font-medium">Nobody can connect to this LAN yet.</span> “{net}” isolates its peers, and no
-          other network may connect to it. Allow one under Routing → Network links, or choose another network.
-        </p>
-      </div>
+      <Closed title="Nobody can connect to this LAN yet.">
+        “{net}” isolates its peers, and no other network may connect to it. Allow one under Routing → Network links, or
+        choose another network.
+      </Closed>
     )
   }
 
-  const visitor = visitorFor(state, networkId, peer?.id)
-  const who = visitor?.name ?? "VPN device"
-  const from = visitor?.address ?? "its VPN address"
   const gateway = name.trim() || "This peer"
+  if (visitor && !visitor.accepted) {
+    const net = state.networks.find((n) => n.id === visitor.peer.network_id)
+    return (
+      // as tall as the picture: it comes and goes with the routing mode, whose buttons are further down
+      <Closed title={`${visitor.peer.name} can't reach this LAN.`} className="min-h-61 sm:min-h-33">
+        {gateway}'s custom AllowedIPs leave out its network. Add <span className="font-mono">{net?.cidr}</span> to let
+        it in.
+      </Closed>
+    )
+  }
+
+  const who = visitor?.peer.name ?? "VPN device"
+  const from = visitor?.peer.address ?? "its VPN address"
   const seen = nat ? "this peer" : from
   const hop = "grid gap-2 pl-2.5 sm:pl-0"
   // at the gateway the address slides out of the peer it belongs to
@@ -153,9 +178,9 @@ export function LanDiagram({
       className="sm:min-h-33 sm:grid-cols-[auto_1fr_auto_1fr_auto]"
     >
       <Node
-        icon={visitor?.routed_subnets.length ? RouterIcon : MonitorSmartphoneIcon}
+        icon={visitor?.peer.routed_subnets.length ? RouterIcon : MonitorSmartphoneIcon}
         name={who}
-        address={visitor?.address}
+        address={visitor?.peer.address}
       />
       <div className={hop}>
         <Arrow>
@@ -193,6 +218,7 @@ export function RoutingDiagram({
   name,
   router,
   routing,
+  extras,
   traffic: { routes, internet },
   exit,
 }: {
@@ -201,6 +227,8 @@ export function RoutingDiagram({
   /** Whether a LAN sits behind this peer. */
   router: boolean
   routing: Routing
+  /** Whether the list holds internet addresses besides the private networks. */
+  extras: boolean
   traffic: Traffic
   /** Name of the exit peer, when the network's internet leaves there. */
   exit?: string
@@ -221,7 +249,7 @@ export function RoutingDiagram({
     { list: routes.unknown, note: "no other peer has this", dead: true },
     { list: routes.blocked, note: "no internet via VPN", dead: true },
   ].filter((l) => l.list.length)
-  const nets = custom ? "Your AllowedIPs" : "Private networks"
+  const nets = custom ? "Your AllowedIPs" : extras ? "Private networks and extras" : "Private networks"
   // everything through the tunnel already covers a Custom list that holds nothing else
   const showNets = !custom || lines.length > 0 || internet === "own"
   const lane = "pl-2.5 sm:pl-0"

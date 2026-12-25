@@ -121,7 +121,7 @@ function DialogPanel({
       ref={morphRef}
       data-slot="dialog-content"
       className={cn(
-        "fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] grid-cols-[minmax(0,1fr)] gap-4 rounded-lg border bg-background p-4 shadow-lg duration-200 has-data-sticky:scroll-pb-30 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 sm:max-w-lg sm:p-6 sm:has-data-sticky:scroll-pb-20",
+        "fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] scroll-pt-3 grid-cols-[minmax(0,1fr)] gap-4 rounded-lg border bg-background p-4 shadow-lg duration-200 has-data-sticky:scroll-pb-30 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 sm:max-w-lg sm:p-6 sm:has-data-sticky:scroll-pb-20",
         className,
       )}
       {...props}
@@ -130,6 +130,8 @@ function DialogPanel({
       {showCloseButton && (
         <DialogPrimitive.Close
           data-slot="dialog-close"
+          // it sits at the top of a panel that may be scrolled down when the keyboard gets here
+          onFocus={(e) => e.currentTarget.scrollIntoView({ block: "nearest" })}
           className="absolute top-4 right-4 rounded-xs opacity-70 ring-offset-background transition-opacity after:absolute after:-inset-3 hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
         >
           <XIcon />

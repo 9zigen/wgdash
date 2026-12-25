@@ -71,3 +71,9 @@ export function isInside(net: string, list: string[]): boolean {
     })
   )
 }
+
+/** Whether this is an address on the internet, and not the default route to all of it. */
+export function isPublic(net: string): boolean {
+  const n = parse(net)
+  return !!n && n.bits > 1 && !isPrivate(n)
+}

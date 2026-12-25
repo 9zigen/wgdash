@@ -42,7 +42,7 @@ import { toList } from "@/lib/format"
 import { newLanHint } from "@/lib/links"
 import { defaultNetworkFor, isV6, PEER_TEMPLATES, type PeerTemplate, type PeerTemplateId } from "@/lib/templates"
 import { lanClosed, traffic } from "@/lib/peer-traffic"
-import { badPrefixes, isInside, isPrefix } from "@/lib/prefix"
+import { badPrefixes, isInside, isPrefix, isPublic } from "@/lib/prefix"
 import { cn } from "@/lib/utils"
 
 // the RouterOS export is only needed when the MikroTik tab opens
@@ -101,13 +101,13 @@ export function PeerDialogProvider({ state, children }: { state: AppState; child
           opts={editing}
           onClose={() => {
             setEditing(null)
-            // a new peer hands over to its config dialog, which gives focus back when it closes
+            // a new or moved peer hands over to its config dialog, which gives focus back when it closes
             if (!handover.current) restore()
             handover.current = false
           }}
-          onCreated={(id) => {
+          onConfig={(id, note) => {
             handover.current = true
-            setConf({ id })
+            setConf({ id, note })
           }}
         />
       )}
@@ -232,13 +232,15 @@ function PeerDialog({
   state,
   opts,
   onClose,
-  onCreated,
+  onConfig,
 }: {
   state: AppState
   opts: OpenOpts
   onClose: () => void
-  onCreated: (id: string) => void
+  /** Hands over to the config dialog. */
+  onConfig: (id: string, note?: string) => void
 }) {
+  const { showConfig } = usePeerDialogs()
   const peer = opts.peer ?? null
   const initialTemplate = PEER_TEMPLATES.find((t) => t.id === opts.template)
   const [step, setStep] = React.useState<"pick" | "form">(peer || initialTemplate ? "form" : "pick")
@@ -322,13 +324,24 @@ function PeerDialog({
   const badExtra = routing === "full" ? [] : badPrefixes(f.client_allowed_ips, typing === "extra")
   const badLans = badPrefixes(f.routed_subnets, typing === "lan")
   const closed = lanClosed(state, f.network_id)
-  // the gateway's own config holds the forwarding and NAT rules, so it has to be exported again
-  const reimport = !!peer && lanSubnets.length > 0 && (!peer.routed_subnets.length || peer.site_nat !== f.site_nat)
+  // What this peer only picks up from a new config. In another network, that is everything: each has
+  // its own addresses, port and server key.
+  const moved = !!peer && f.network_id !== peer.network_id
+  const newRoutes =
+    !!peer &&
+    (routing !== peer.effective_routing || (routing !== "full" && extra.join() !== peer.client_allowed_ips.join()))
+  // a gateway's config also holds the forwarding and NAT rules
+  const newRules = !!peer && lanSubnets.length > 0 && (!peer.routed_subnets.length || peer.site_nat !== f.site_nat)
+  const reimport =
+    (moved || newRoutes || newRules) && `Takes effect once ${f.name.trim() || peer.name} has its new config.`
   // the other devices only learn about a LAN from a new config of their own
-  const newLans = validLans.filter((lan) => !isInside(lan, peer?.routed_subnets ?? []))
+  const newLans = validLans.filter((lan) => moved || !isInside(lan, peer?.routed_subnets ?? []))
   const lanHint = newLanHint(state, f.network_id, peer?.id, newLans)
+  // the address goes with the network
+  const shown = moved ? { ...peer, address: "new address" } : (peer ?? undefined)
   const exitReady = net?.egress !== "peer" || !!exitPeer?.enabled
   const flow = traffic(state, f.network_id, peer?.id, routing, extra, internetOn && exitReady)
+  const publicExtra = routing !== "full" && extra.some(isPublic)
   const wan4 = state.settings.wan_addrs.filter((a) => !isV6(a)).map((a) => a.split("/")[0])
   const wan6 = state.settings.wan_addrs.filter(isV6)
 
@@ -382,10 +395,13 @@ function PeerDialog({
     },
     {
       success: peer ? (opts.lan?.saved ?? "Peer saved") : "Peer created",
-      next: lanHint,
+      next: [!moved && reimport, lanHint].filter(Boolean).join(" "),
+      action: peer && reimport && !moved ? { label: "Show config", onClick: () => showConfig(peer.id) } : undefined,
       onSuccess: (r) => {
         // hand over to the config dialog first, so closing this one knows not to return focus
-        if (!peer && r.id) onCreated(r.id)
+        if (!peer && r.id) onConfig(r.id)
+        else if (peer && moved)
+          onConfig(peer.id, `${f.name.trim()} moved to “${net?.name}” and is offline until it has this config.`)
         onClose()
       },
     },
@@ -400,12 +416,14 @@ function PeerDialog({
       nameRef.current?.focus()
       return
     }
-    if (badLans.length) {
+    // everything counts now, the entry still being typed too
+    setTyping("")
+    if (badPrefixes(f.routed_subnets, false).length) {
       setMore(true)
       requestAnimationFrame(() => lanRef.current?.focus())
       return
     }
-    if (badExtra.length) {
+    if (routing !== "full" && badPrefixes(f.client_allowed_ips, false).length) {
       extraRef.current?.focus()
       return
     }
@@ -518,10 +536,11 @@ function PeerDialog({
             <LanDiagram
               state={state}
               networkId={f.network_id}
-              peer={peer ?? undefined}
+              peer={shown}
               name={f.name}
               subnets={validLans}
               nat={f.site_nat}
+              accepts={routing === "custom" ? extra : undefined}
             />
           )}
           {!closed && (
@@ -532,12 +551,14 @@ function PeerDialog({
             >
               {f.site_nat
                 ? "LAN devices see this peer's own LAN address and reply straight to it, so the LAN's router needs no changes. They can't tell VPN visitors apart."
-                : "LAN devices see each visitor's real address. If another device is the LAN's router, it needs a route to the VPN networks through this peer, or replies get lost."}
+                : isExit
+                  ? `This is the exit peer, so its Linux config still hides visitors from “${net?.name}” behind its own address. LAN devices see the real address of visitors from other networks.`
+                  : "LAN devices see each visitor's real address. If another device is the LAN's router, it needs a route to the VPN networks through this peer, or replies get lost."}
             </p>
           )}
-          {(reimport || lanHint) && (
+          {(newRules || lanHint) && (
             <p role="status" className="text-xs leading-relaxed font-medium">
-              {reimport && `Takes effect after you save and re-import the config on ${peer.name}. `}
+              {newRules && `${reimport} `}
               {lanHint && `Other devices need the way to this LAN too. ${lanHint}`}
             </p>
           )}
@@ -547,7 +568,7 @@ function PeerDialog({
   )
   // the diagram and this text both come from `flow`, so they cannot disagree
   const routingText = isExit
-    ? "This peer is the network's exit node, so it always uses split routing."
+    ? "This peer is the network's exit peer, so it always uses split routing."
     : publicOn && publicAllowed
       ? "Locked to full tunnel: replies to inbound traffic on the public IP must return through the VPS."
       : flow.internet === "blocked"
@@ -566,7 +587,9 @@ function PeerDialog({
             ? "The default route in AllowedIPs sends the internet through the VPN too, like Full tunnel."
             : routing !== "full" && flow.internet === "v6"
               ? "The default route in AllowedIPs sends IPv6 internet through the VPN too. IPv4 uses the device's own connection."
-              : routingHelp[routing]
+              : routing === "full" && exitPeer
+                ? `Everything goes through the VPN, and websites see the address of ${exitPeer.name}. For a phone or laptop on networks you don't trust.`
+                : routingHelp[routing]
   const lanFirst = template?.id === "home" || template?.id === "site" || !!peer?.routed_subnets.length
 
   const egressText = !netHasInternet
@@ -578,9 +601,13 @@ function PeerDialog({
           ? "Uses its own internet, never the VPN's."
           : "The VPS lets no internet traffic out."
         : flow.internet === "own"
-          ? "Allowed, but this mode doesn't use it."
+          ? publicExtra
+            ? "Used only for the addresses you list."
+            : "Allowed, but this mode doesn't use it."
           : net?.egress === "peer"
-            ? `Internet leaves through the exit peer ${exitPeer?.name ?? ""}.`
+            ? exitReady
+              ? `Internet leaves through ${exitPeer?.name}.`
+              : "The exit peer is missing or turned off."
             : `Internet leaves from the VPS (${state.settings.wan_iface || state.settings.wan_detected || "WAN"}).`
 
   return (
@@ -662,7 +689,19 @@ function PeerDialog({
                   </p>
                 )}
               </Field>
-              <Field label="Network" htmlFor="p-network">
+              <Field
+                label="Network"
+                htmlFor="p-network"
+                hint={
+                  moved && (
+                    <span role="status" className="text-warning-text">
+                      {isExit
+                        ? `${peer.name} is the exit peer of its network. Choose another exit there before you move it.`
+                        : `${peer.name} gets a new address and goes offline until it has its new config, which opens after you save.`}
+                    </span>
+                  )
+                }
+              >
                 <Select value={f.network_id} onValueChange={(v) => set("network_id", v)}>
                   <SelectTrigger id="p-network" className="w-full">
                     <SelectValue placeholder="Choose…" />
@@ -728,10 +767,11 @@ function PeerDialog({
                   </ToggleGroupItem>
                 </ToggleGroup>
                 <RoutingDiagram
-                  peer={peer ?? undefined}
+                  peer={shown}
                   name={f.name}
                   router={lanSubnets.length > 0 || template?.id === "home" || template?.id === "site"}
                   routing={routing}
+                  extras={publicExtra}
                   traffic={flow}
                   exit={exitPeer?.name}
                 />
@@ -744,6 +784,7 @@ function PeerDialog({
                   )}
                 >
                   {routingText}
+                  {newRoutes && !moved && <span className="font-medium text-foreground"> {reimport}</span>}
                 </p>
               </div>
               {/* stays in place for full tunnel, so the form does not jump under the pointer */}

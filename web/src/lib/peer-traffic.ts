@@ -1,6 +1,6 @@
 import type { AppState, Peer, Routing } from "@/lib/api"
 import { allows } from "@/lib/links"
-import { inside, isPrefix, isPrivate, parse } from "@/lib/prefix"
+import { inside, isInside, isPrefix, isPrivate, parse } from "@/lib/prefix"
 
 // What a peer's settings do to its traffic. The peer form draws and explains this before anything
 // is saved, so it has to follow the server's rules: see SplitAllowedIPs, Internet and mayOpen in
@@ -17,10 +17,21 @@ function visitors(state: State, networkId: string, selfId?: string): Peer[] {
   )
 }
 
-/** Someone to show visiting the LAN. A plain device makes a clearer example than another router. */
-export function visitorFor(state: State, networkId: string, selfId?: string): Peer | undefined {
+/**
+ * Someone to show visiting the LAN. A plain device makes a clearer example than another router.
+ * With a custom list, the gateway only takes traffic from the networks on it: `accepts`.
+ */
+export function visitorFor(
+  state: State,
+  networkId: string,
+  selfId?: string,
+  accepts?: string[],
+): { peer: Peer; accepted: boolean } | undefined {
   const all = visitors(state, networkId, selfId)
-  return all.find((p) => !p.routed_subnets.length) ?? all[0]
+  const accepted = all.filter((p) => !accepts || isInside(p.address, accepts))
+  const from = accepted.length ? accepted : all
+  const peer = from.find((p) => !p.routed_subnets.length) ?? from[0]
+  return peer && { peer, accepted: accepted.length > 0 }
 }
 
 /** Whether the firewall shuts everyone out: the network isolates its peers and no other may connect. */

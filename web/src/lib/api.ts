@@ -275,7 +275,9 @@ export function useApiMutation<V = void>(
   fn: (vars: V) => Promise<MutationResult | { ok: boolean }>,
   opts: {
     success?: string
-    /** What is left to do, shown under the message. */ next?: string
+    /** What is left to do, shown under the message, with a button that helps with it. */
+    next?: string
+    action?: { label: string; onClick: () => void }
     onSuccess?: (r: MutationResult) => void
   } = {},
 ) {
@@ -286,7 +288,12 @@ export function useApiMutation<V = void>(
       const res = r as MutationResult
       if (res.apply_errors?.length)
         toast.warning("Saved, but applying to the host failed", { description: res.apply_errors[0] })
-      else if (opts.success) toast.success(opts.success, { description: opts.next || undefined })
+      else if (opts.success)
+        toast.success(
+          opts.success,
+          // instructions stay long enough to act on
+          opts.next ? { description: opts.next, action: opts.action, duration: 15_000, closeButton: true } : undefined,
+        )
       opts.onSuccess?.(res)
     },
     onSettled: () => {

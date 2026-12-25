@@ -21,7 +21,15 @@ const state = (over = {}) => ({
 
 describe("who can reach the LAN", () => {
   it("shows a plain device from a network that may connect", () => {
-    expect(visitorFor(state(), "knx", "pve")?.id).toBe("mac")
+    expect(visitorFor(state(), "knx", "pve")?.peer.id).toBe("mac")
+  })
+  it("knows whom a custom list lets in", () => {
+    const mac = peer("mac", "main", { address: "10.8.0.3" })
+    const nas = peer("nas", "main", { address: "10.8.0.9" })
+    const s = state({ peers: [mac, nas] })
+    expect(visitorFor(s, "knx", "pve", ["10.8.0.9/32"])).toEqual({ peer: nas, accepted: true })
+    expect(visitorFor(s, "knx", "pve", ["10.10.0.0/24"])).toEqual({ peer: mac, accepted: false })
+    expect(visitorFor(s, "knx", "pve", ["0.0.0.0/0"])?.accepted).toBe(true)
   })
   it("finds nobody in an isolated network that is linked only outwards", () => {
     const s = state({ one_way: [["knx", "main"]] })

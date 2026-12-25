@@ -3,6 +3,15 @@
 Release notes for wgdash. The dashboard shows a new version's section before you update, and the
 running version's section afterward.
 
+## v0.1.32
+
+- **Moving a peer to another network warns you first.** The peer gets a new address and goes offline until it has its new config, so the form says so and opens that config after saving.
+- **Saving says when a peer needs its new config**, for example after switching from Split to Full. The message stays for 15 seconds and has a **Show config** button.
+- The LAN diagram is right for an exit peer set to Routed: its Linux config still hides visitors from its own network behind its own address.
+- The LAN diagram says when a custom AllowedIPs list keeps a visitor out, and which network to add.
+- The Close button of a dialog scrolls into view when you reach it with the keyboard, and success and warning messages are easier to read in light mode.
+- Full tunnel names the exit peer whose address websites see, and internet addresses added to Split are no longer shown as private networks only.
+
 ## v0.1.31
 
 - **Adding a LAN names the devices that need a new config.** The gateway was the only one mentioned before, so other peers could end up without a way to the LAN. The peer form and the message after saving now list them.

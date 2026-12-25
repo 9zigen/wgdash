@@ -209,6 +209,12 @@
   }
 }
 
+/* Toasts: the library's green and amber text are a little too light to read on their pale fills. */
+html [data-sonner-toaster][data-sonner-theme="light"] {
+  --success-text: hsl(140 100% 21%);
+  --warning-text: hsl(31 92% 27%);
+}
+
 /* Masquerade on the peer form: the address in the diagram slides out of the gateway that swaps it,
    lit for a moment, so it is clear where it changed. */
 @utility animate-address {

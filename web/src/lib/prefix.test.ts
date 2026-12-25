@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { badPrefixes, isInside, isPrefix } from "@/lib/prefix"
+import { badPrefixes, isInside, isPrefix, isPublic } from "@/lib/prefix"
 
 describe("isPrefix", () => {
   it.each(["10.0.0.0/8", "192.168.21.114", "0.0.0.0/0", "fd00:1::/64", "::/0", "::ffff:1.2.3.4"])("takes %s", (s) =>
@@ -32,5 +32,13 @@ describe("isInside", () => {
     expect(isInside("192.168.21.114", ["192.168.21.0/24"])).toBe(true)
     expect(isInside("192.168.21.0/24", ["192.168.21.2/32"])).toBe(false)
     expect(isInside("fd00:1::/64", ["10.0.0.0/8", "fd00::/16"])).toBe(true)
+  })
+})
+
+describe("isPublic", () => {
+  it("tells internet addresses from private networks and default routes", () => {
+    expect(
+      ["8.8.8.8", "2001:db8::/32", "10.0.0.0/8", "fd00::/8", "0.0.0.0/0", "8000::/1", "nope"].filter(isPublic),
+    ).toEqual(["8.8.8.8", "2001:db8::/32"])
   })
 })
