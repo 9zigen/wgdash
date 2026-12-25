@@ -200,6 +200,34 @@ func ClientAllowedIPs(st *store.State, p *store.Peer) []string {
 	}
 }
 
+// natSources lists the addresses a Linux gateway hides behind its own when it forwards their traffic.
+// With Masquerade on, that is everyone who can come in through the tunnel: its network, the linked
+// ones and the LANs behind their peers. Miss one, and the LAN sends its replies to its own router.
+// An exit peer with a routed LAN only translates its own network.
+func natSources(st *store.State, p *store.Peer) []string {
+	if !p.SiteNAT {
+		n := st.Network(p.NetworkID)
+		if n.CIDR6 == "" {
+			return []string{n.CIDR}
+		}
+		return []string{n.CIDR, n.CIDR6}
+	}
+	// public prefixes are never translated
+	public := map[string]bool{}
+	for _, o := range st.Peers {
+		for _, prefix := range o.PublicPrefixes {
+			public[prefix] = true
+		}
+	}
+	var out []string
+	for _, src := range SplitAllowedIPs(st, p) {
+		if !public[src] {
+			out = append(out, src)
+		}
+	}
+	return out
+}
+
 func ClientConf(st *store.State, p *store.Peer, env Env) string {
 	n := st.Network(p.NetworkID)
 	s := st.Settings
@@ -254,11 +282,16 @@ func ClientConf(st *store.State, p *store.Peer, env Env) string {
 			b.WriteString("PostDown = ip6tables -D FORWARD -i %i -j ACCEPT; ip6tables -D FORWARD -o %i -j ACCEPT\n")
 		}
 		if exit || (len(p.RoutedSubnets) > 0 && p.SiteNAT) {
-			fmt.Fprintf(&b, "PostUp = iptables -t nat -A POSTROUTING -s %s ! -o %%i -j MASQUERADE\n", n.CIDR)
-			fmt.Fprintf(&b, "PostDown = iptables -t nat -D POSTROUTING -s %s ! -o %%i -j MASQUERADE\n", n.CIDR)
+			v4, v6 := split46(natSources(st, p))
+			masquerade := func(cmd string, sources []string) {
+				for _, src := range sources {
+					fmt.Fprintf(&b, "PostUp = %s -t nat -A POSTROUTING -s %s ! -o %%i -j MASQUERADE\n", cmd, src)
+					fmt.Fprintf(&b, "PostDown = %s -t nat -D POSTROUTING -s %s ! -o %%i -j MASQUERADE\n", cmd, src)
+				}
+			}
+			masquerade("iptables", v4)
 			if n.CIDR6 != "" {
-				fmt.Fprintf(&b, "PostUp = ip6tables -t nat -A POSTROUTING -s %s ! -o %%i -j MASQUERADE\n", n.CIDR6)
-				fmt.Fprintf(&b, "PostDown = ip6tables -t nat -D POSTROUTING -s %s ! -o %%i -j MASQUERADE\n", n.CIDR6)
+				masquerade("ip6tables", v6)
 			}
 		}
 	}

@@ -3,6 +3,11 @@
 Release notes for wgdash. The dashboard shows a new version's section before you update, and the
 running version's section afterward.
 
+## v0.1.29
+
+- **Linked networks can reach a LAN behind a Linux gateway.** With **Masquerade (NAT)** on, the exported config translated only the peer's own network. A visitor from a linked network, or from a LAN behind another peer, reached the gateway but got no reply from the devices behind it. The config now covers them all. If you have such a gateway, export its config again and replace the file; if you added NAT lines by hand, leave them out. Routed gateways and MikroTik scripts don't change.
+- After you link networks, the message also names full-tunnel gateways with **Masquerade (NAT)** on, since their config lists the networks too.
+
 ## v0.1.28
 
 - The project moved to [github.com/9zigen/wgdash](https://github.com/9zigen/wgdash). The installer, `wgdash update`, the update check and the links in the dashboard now use the new address. Older versions keep updating: GitHub forwards the old address. If you saved the install command in a script, replace `9zigen/wireguard-vps` with `9zigen/wgdash`.

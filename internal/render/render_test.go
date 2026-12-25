@@ -230,6 +230,51 @@ func TestOneWayLink(t *testing.T) {
 	}
 }
 
+// A LAN device answers a masqueraded visitor directly. Anyone the gateway forgets to translate gets
+// no reply, so the rules have to cover linked networks and the LANs behind their peers too.
+func TestGatewayNATCoversLinkedNetworks(t *testing.T) {
+	s := newStore(t)
+	home := net0(s).ID
+	sites, err := s.AddNetwork(store.NetworkInput{Name: "sites", Iface: "wg1", Port: 51821, CIDR: "10.9.0.0/24", Egress: "none", Isolate: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustPeer(t, s, store.PeerInput{Name: ptr("router"), NetworkID: &home, RoutedSubnets: &[]string{"10.0.5.0/24"},
+		PublicPrefixes: &[]string{"2001:db8:200::/56"}})
+	mustPeer(t, s, store.PeerInput{Name: ptr("isolated"), NetworkID: &sites, RoutedSubnets: &[]string{"192.168.7.0/24"}})
+	gw := mustPeer(t, s, store.PeerInput{Name: ptr("proxmox"), NetworkID: &sites, Routing: ptr("split"),
+		RoutedSubnets: &[]string{"192.168.50.10/32"}})
+
+	sources := func() []string {
+		var up, down []string
+		for _, l := range strings.Split(ClientConf(s.Snapshot(), gw, env0), "\n") {
+			if !strings.Contains(l, "MASQUERADE") {
+				continue
+			}
+			src := strings.Fields(l[strings.Index(l, "-s "):])[1]
+			if strings.HasPrefix(l, "PostUp") {
+				up = append(up, src)
+			} else {
+				down = append(down, src)
+			}
+		}
+		if !slices.Equal(up, down) {
+			t.Errorf("added for %v but removed for %v", up, down)
+		}
+		slices.Sort(up)
+		return up
+	}
+	if got := sources(); !slices.Equal(got, []string{"10.9.0.0/24"}) {
+		t.Errorf("unlinked: NAT for %v, want only its own network", got)
+	}
+	if err := s.SetLinks(nil, [][2]string{{home, sites}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := sources(); !slices.Equal(got, []string{"10.0.5.0/24", "10.8.0.0/24", "10.9.0.0/24"}) {
+		t.Errorf("linked: NAT for %v, want both networks and the router's LAN", got)
+	}
+}
+
 func TestIsolationCoversLANs(t *testing.T) {
 	s := newStore(t)
 	n := net0(s)

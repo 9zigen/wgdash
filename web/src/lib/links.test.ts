@@ -60,11 +60,19 @@ describe("newRoutesHint", () => {
     network_id: "a",
     enabled: true,
     effective_routing,
+    routed_subnets: [] as string[],
+    site_nat: true,
     ...over,
   })
 
   it("says nothing when every peer already sends everything through the tunnel", () => {
     expect(newRoutesHint([peer("phone", "full")], "a", "b")).toBe("")
+  })
+
+  it("names a full-tunnel gateway, whose config lists the networks it masquerades", () => {
+    const lan = { routed_subnets: ["192.168.50.0/24"] }
+    const peers = [peer("proxmox", "full", lan), peer("router", "full", { ...lan, site_nat: false })]
+    expect(newRoutesHint(peers, "a", "b")).toBe("Re-import the config on proxmox.")
   })
 
   it("names the peers that need a new route", () => {

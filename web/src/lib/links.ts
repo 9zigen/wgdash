@@ -41,18 +41,21 @@ export function describeLink(l: Links, a: Net, b: Net): { title: string; descrip
 
 /** What is left to do on the devices when a and b were just linked: some don't know the way yet. */
 export function newRoutesHint(
-  peers: Pick<Peer, "name" | "network_id" | "enabled" | "effective_routing">[],
+  peers: Pick<Peer, "name" | "network_id" | "enabled" | "effective_routing" | "routed_subnets" | "site_nat">[],
   a: string,
   b: string,
 ): string {
-  const using = (routing: Peer["effective_routing"]) => {
-    const names = peers
-      .filter((p) => p.enabled && p.effective_routing === routing && [a, b].includes(p.network_id))
-      .map((p) => p.name)
+  const linked = peers.filter((p) => p.enabled && [a, b].includes(p.network_id))
+  const shortList = (of: typeof peers) => {
+    const names = of.map((p) => p.name)
     return names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : names
   }
-  const split = using("split")
-  const custom = using("custom")
+  // a gateway that masquerades lists the networks it translates in its config, even in full tunnel
+  const gateway = (p: (typeof peers)[number]) => p.site_nat && p.routed_subnets.length > 0
+  const split = shortList(
+    linked.filter((p) => p.effective_routing === "split" || (p.effective_routing === "full" && gateway(p))),
+  )
+  const custom = shortList(linked.filter((p) => p.effective_routing === "custom"))
   const hints = []
   if (split.length) hints.push(`Re-import the config on ${listText(split)}.`)
   if (custom.length) hints.push(`Add the other network to the custom routes of ${listText(custom)}.`)
