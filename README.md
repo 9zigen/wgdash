@@ -121,11 +121,13 @@ This is fully transparent, for IPv4 and IPv6. The router peer gets:
 
 - In test and full mode nothing existing is changed. The script uses its own routing table and routing rules, appended after yours. Private destinations (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7) stay on the main table, so existing tunnels keep their routes.
 - Every object is tagged `comment="wgdash <iface>"`. The script first removes its own earlier objects, so it is safe to re-run, and an **undo script** removes everything it added.
-- **Test mode** is the default. The public IPv4 and IPv6 reach your network, and replies to connections that came in through the VPS go back through it (connection marks, excluded from FastTrack). The LAN's IPv4 internet stays on your ISP.
-- **Full mode** sends the LAN subnets' internet traffic through the VPS, using wgdash's own routing table and firewall rules for the tunnel.
-- **Site mode** is for a router that only bridges its LAN to the other sites (scenario 2). Only the VPN networks go through the tunnel; the router's internet connection, NAT and firewall stay as they are. It is the default for peers without a public address.
+- The dialog marks the mode that fits the peer as *Suggested*: **Test** for a peer with a public address, **Site** for one without. It remembers the options you set (mode, interface name, port, subnets, uplinks) per peer in your browser, so regenerating a script later starts from what you used.
+- **Test mode** is the safe first step. The public IPv4 and IPv6 reach your network, and replies to connections that came in through the VPS go back through it (connection marks, excluded from FastTrack). The LAN's IPv4 internet stays on your ISP.
+- **Full mode** sends internet traffic through the VPS for the subnets you list under **Subnets that use the VPS for internet**, using wgdash's own routing table and firewall rules for the tunnel. Subnets you leave out keep using your ISP, so one VLAN can have the static IP while the rest of the house stays as it is. The list is pre-filled from the peer's **LAN behind this peer**, but the two are separate: that setting decides what VPN devices can reach, this one decides whose internet moves to the VPS.
+- **Site mode** is for a router that only bridges its LAN to the other sites (scenario 2). Only the VPN networks go through the tunnel; the router's internet connection, NAT and firewall stay as they are.
 - **Regular WAN mode** makes the tunnel the router's internet uplink. The interface joins your WAN interface list, so your existing firewall, NAT and port-forward rules apply to it, and wgdash adds none of its own. Two `/1` routes send all internet traffic through the tunnel without changing your ISP default route. You can list several ISP uplinks (a PPPoE interface, a gateway address), and the tunnel moves to the next one when one fails. Port forwards must stop matching the ISP's public address. The script creates an address list (`wgdash-wg-vps-public`, holding the tunnel address and the VPS public IPv4) to use as `dst-address-list` in your dst-nat rules, which covers visitors from the internet and LAN clients alike. An option keeps connections that still arrive on the ISP's own address working by sending their replies back out that uplink.
-- The firewall drops new connections arriving through the VPS, except port forwards (`dst-nat … in-interface=wg-vps`), an optional DMZ host and VPN peers. Inbound IPv6 to the LAN is opt-in.
+- In test and full mode the firewall drops new connections arriving through the VPS, except port forwards (`dst-nat … in-interface=wg-vps`), an optional DMZ host and VPN peers. Inbound IPv6 to the LAN is opt-in.
+- One router can join several networks. Add a peer for it in each network and run one script per peer, each with its own interface name and listen port. A script only removes objects tagged with its own interface name, so they don't disturb each other.
 
 Export the router's configuration first (`/export file=before-wgdash`) and start in test mode.
 
@@ -148,8 +150,10 @@ Put the home router (static IP and IPv6) and the sites in one VPS-NAT network, a
 | Classic VPN, internet exits from the VPS | Network egress **VPS NAT**, peers on **Full tunnel** |
 | Reach only private resources | Peer routing **Split tunnel** |
 | Exit through your home connection | Create a network *via-home*, add the home box as a peer, set egress **Exit peer → home box**. Run the generated config on it with `wg-quick` (it includes forwarding and NAT PostUp rules). Clients in that network use full tunnel. |
-| Office LAN reachable from the VPN | Add the office router as a peer with routed subnet `192.168.10.0/24`. Leave **Masquerade (NAT)** on, or choose **Routed** and add a route on the LAN router back to the VPN subnets. |
+| Office or home LAN reachable from your phone or laptop | Add the LAN's router as a peer and list its subnets, for example `192.168.10.0/24`, under **LAN behind this peer**. Leave **Masquerade (NAT)** on, or choose **Routed** when that peer is the LAN's gateway (otherwise add a route on the LAN router back to the VPN subnets). Devices in the same network (unless it isolates peers), or in a linked one, get the subnets in their split-tunnel config; re-import it after you change the list. |
 | Servers that road-warriors can reach but that have no internet | Network *servers* with egress **None**. In **Routing → Network links**, tick *roadwarriors → servers*. |
+| Only one VLAN of a MikroTik uses the VPS for internet | MikroTik tab, **Full** mode, and list only that VLAN's subnet under **Subnets that use the VPS for internet**. The other subnets keep the ISP and stay reachable from the VPN if they are under **LAN behind this peer**. |
+| A router with the static IP that also joins a no-internet bridge network | Two peers for the same router: one in the VPS-NAT network (Test or Full mode), one in the bridge network (Site mode, a second interface name such as `wg-sites` and another listen port). |
 | Guests who can't see each other | Turn on **Isolate peers** for the network |
 | Devices you can reach but that can't see each other or you | Turn on **Isolate peers** for their network, keep your own device in another one, and in **Routing → Network links** tick only *yours → theirs*. Re-import split-tunnel configs on both sides afterwards. |
 
@@ -193,6 +197,8 @@ Set `WGDASH_TLS` in `/etc/default/wgdash`, or pass `--https auto|self` to the in
 ## Protecting the VPS
 
 The **Host** tab looks after the machine itself, separately from the VPN. Everything on it is off until you turn it on, and every change asks for your password.
+
+![Host tab](docs/host.png)
 
 - **Host firewall.** Drops every new connection to the VPS except SSH (the ports `sshd` is configured for), the WireGuard ports, the dashboard where you made it reachable, ping, and the ports you list. Before you apply it, it shows which listening services it would close. Forwarding to peers, including a forwarded public IPv4, is not affected. The rules live in wgdash's own nftables table, so they work alongside ufw, firewalld or Docker; a port has to be open in both to be reachable.
 - **Slow down SSH guessing.** An address that opens more than 10 new SSH connections a minute is dropped until it backs off.
@@ -299,6 +305,8 @@ Set these in `/etc/default/wgdash` and restart the service.
 
 **A client can't connect and you don't know why.** Turn on **Activity → Log settings → Log refused handshakes**, try again, then open the Activity tab: a card at the top names each open problem (an old config, a deleted peer still trying, a misconfigured client, a peer gone quiet) with what to do, and searching for the peer shows the same diagnosis. Each refusal from an unknown client is marked as coming from a peer's address, as a misconfigured WireGuard client, or as a scan, which you can ignore. A refusal for an *unknown key* means the client's key isn't a peer here: re-import its config, or check you didn't delete and recreate the peer. A *wrong server key* means the client's config names a different server public key. Traffic *from an address it may not use* means the peer's allowed addresses are missing a subnet, typically a LAN behind a router. Packets from an `fe80::` address are the device's own IPv6 housekeeping and harmless; to stop them, turn off IPv6 on its WireGuard interface. Logging refusals needs a kernel with dynamic debug (`CONFIG_DYNAMIC_DEBUG`), which standard Debian and Ubuntu kernels have.
 
+![Activity tab](docs/activity.png)
+
 **Locked out of the dashboard.** On the VPS:
 
 - `sudo wgdash set-password` sets a new admin password.
@@ -348,6 +356,7 @@ internal/render/     pure functions: wg configs, client configs, nftables, ip ro
 internal/system/     applies the plan to the host, reads `wg show` status, inspects the host on first install
 internal/api/        HTTP API, sessions, access control, embedded SPA serving
 internal/auth/       TOTP, recovery codes and passkey (WebAuthn) verification
+internal/connlog/    connection log: sessions from `wg show` snapshots, refused handshakes from kernel messages
 internal/update/     release check and self-update
 web/                 React + shadcn/ui dashboard (src/components/ui are shadcn components)
 deploy/              install.sh, systemd unit
