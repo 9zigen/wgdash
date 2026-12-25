@@ -24,3 +24,7 @@ export const toList = (s: string) =>
     .split(/[\s,]+/)
     .map((x) => x.trim())
     .filter(Boolean)
+
+/** "a and b", "a, b and c" */
+export const listText = (xs: string[]) =>
+  xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`

@@ -134,12 +134,15 @@ func (s *Store) Restore(in *State) error {
 		return verr("this backup contains no networks")
 	}
 	return s.mutate(func(st *State) error {
-		st.Networks, st.Peers, st.Links = in.Networks, in.Peers, in.Links
+		st.Networks, st.Peers, st.Links, st.OneWay = in.Networks, in.Peers, in.Links, in.OneWay
 		if st.Peers == nil {
 			st.Peers = []Peer{}
 		}
 		if st.Links == nil {
 			st.Links = [][2]string{}
+		}
+		if st.OneWay == nil { // made before one-way links existed
+			st.OneWay = [][2]string{}
 		}
 		for i := range st.Peers {
 			p := &st.Peers[i]

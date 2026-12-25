@@ -7,7 +7,8 @@
 //     nat  – masqueraded out of the VPS WAN interface
 //     peer – policy-routed into the tunnel to an exit peer (which gets AllowedIPs 0.0.0.0/0)
 //     none – dropped (private mesh only)
-//   - Links allow forwarding between two networks (both directions).
+//   - Links allow forwarding between two networks, in both directions or only one. One way is
+//     a firewall matter: both sides get the routes, or replies would have nowhere to go.
 //   - A peer can advertise routed subnets (site-to-site). The VPS routes them into the
 //     tunnel and every network that can reach the peer's network gets them in split mode.
 //   - A peer can have internet blocked (NoInternet) independently of its network.
@@ -16,7 +17,7 @@
 //     inbound allowed) – a fully transparent "static IP" for e.g. a home router.
 //   - New connections from the internet into the VPN are dropped unless they target a
 //     forwarded public IPv4 or a routed public prefix.
-//   - Isolate blocks peer-to-peer traffic inside a network.
+//   - Isolate blocks traffic between a network's peers, and to the LANs behind them.
 package render
 
 import (
@@ -59,9 +60,10 @@ func ActivePeers(st *store.State, netID string) []store.Peer {
 	return out
 }
 
-func ReachableNetworkIDs(st *store.State, netID string) []string {
+// LinkedNetworkIDs is netID and every network it exchanges traffic with, whichever side may start.
+func LinkedNetworkIDs(st *store.State, netID string) []string {
 	ids := []string{netID}
-	for _, l := range st.Links {
+	for _, l := range slices.Concat(st.Links, st.OneWay) {
 		if l[0] == netID {
 			ids = append(ids, l[1])
 		} else if l[1] == netID {
@@ -152,10 +154,10 @@ func dedupe(in []string) []string {
 	return out
 }
 
-// SplitAllowedIPs is everything a peer can reach through the VPS, excluding the internet.
+// SplitAllowedIPs is everything a peer exchanges traffic with through the VPS, excluding the internet.
 func SplitAllowedIPs(st *store.State, p *store.Peer) []string {
 	var out []string
-	for _, nid := range ReachableNetworkIDs(st, p.NetworkID) {
+	for _, nid := range LinkedNetworkIDs(st, p.NetworkID) {
 		n := st.Network(nid)
 		out = append(out, n.CIDR)
 		if n.CIDR6 != "" {
@@ -163,7 +165,9 @@ func SplitAllowedIPs(st *store.State, p *store.Peer) []string {
 		}
 		for _, o := range ActivePeers(st, nid) {
 			if o.ID != p.ID {
-				out = append(out, o.RoutedSubnets...)
+				if nid != p.NetworkID || !n.Isolate {
+					out = append(out, o.RoutedSubnets...)
+				}
 				out = append(out, o.PublicPrefixes...)
 			}
 		}
@@ -300,38 +304,47 @@ func Internet(st *store.State, p *store.Peer) string {
 	return "blocked"
 }
 
-func related(st *store.State, a, b *store.Peer) bool {
+// mayOpen reports whether the firewall lets a open connections to b.
+func mayOpen(st *store.State, a, b *store.Peer) bool {
 	if a.NetworkID == b.NetworkID {
 		return !st.Network(a.NetworkID).Isolate
 	}
-	return slices.Contains(ReachableNetworkIDs(st, a.NetworkID), b.NetworkID)
+	return st.Allows(a.NetworkID, b.NetworkID)
 }
 
-// Reaches lists the peers whose tunnel address p can open connections to.
-func Reaches(st *store.State, p *store.Peer) []string {
-	out := []string{}
-	if !p.Enabled {
-		return out
+// Reaches lists, for every peer, the peers whose tunnel address it can open connections to. Both
+// ends need a route to the other, which custom routes may leave out.
+func Reaches(st *store.State) map[string][]string {
+	type end struct {
+		peer   *store.Peer
+		addr   netip.Addr
+		routes []netip.Prefix // what the peer sends into the tunnel, and accepts from it
 	}
-	var allowed []netip.Prefix
-	for _, c := range ClientAllowedIPs(st, p) {
-		if pf, err := netip.ParsePrefix(c); err == nil {
-			allowed = append(allowed, pf)
-		}
-	}
+	out := map[string][]string{}
+	var ends []end
+	// working out a peer's routes looks at every other peer, so do it once each, not once per pair
 	for i := range st.Peers {
-		o := &st.Peers[i]
-		if o.ID == p.ID || !o.Enabled || !related(st, p, o) {
+		p := &st.Peers[i]
+		out[p.ID] = []string{}
+		addr, err := netip.ParseAddr(p.Address)
+		if !p.Enabled || err != nil {
 			continue
 		}
-		a, err := netip.ParseAddr(o.Address)
-		if err != nil {
-			continue
+		e := end{peer: p, addr: addr}
+		for _, c := range ClientAllowedIPs(st, p) {
+			if pf, err := netip.ParsePrefix(c); err == nil {
+				e.routes = append(e.routes, pf)
+			}
 		}
-		for _, pf := range allowed {
-			if pf.Contains(a) {
-				out = append(out, o.ID)
-				break
+		ends = append(ends, e)
+	}
+	routes := func(from, to end) bool {
+		return slices.ContainsFunc(from.routes, func(pf netip.Prefix) bool { return pf.Contains(to.addr) })
+	}
+	for _, a := range ends {
+		for _, b := range ends {
+			if a.peer != b.peer && mayOpen(st, a.peer, b.peer) && routes(a, b) && routes(b, a) {
+				out[a.peer.ID] = append(out[a.peer.ID], b.peer.ID)
 			}
 		}
 	}
@@ -377,10 +390,6 @@ func NftRuleset(st *store.State, env Env) string {
 		ifs = append(ifs, strconv.Quote(n.Iface))
 	}
 	allIfaces := set(ifs)
-	linked := map[[2]string]bool{}
-	for _, l := range st.Links {
-		linked[sortPair(l[0], l[1])] = true
-	}
 	ifaceOf := func(p *store.Peer) string { return strconv.Quote(st.Network(p.NetworkID).Iface) }
 
 	// everything reachable through the VPN (destinations a "no internet" peer may use)
@@ -466,10 +475,19 @@ func NftRuleset(st *store.State, env Env) string {
 
 	for _, n := range st.Networks {
 		i := strconv.Quote(n.Iface)
+		// the network's own addresses, and the LANs behind its peers
+		own4, own6 := []string{n.CIDR}, []string{}
+		if n.CIDR6 != "" {
+			own6 = append(own6, n.CIDR6)
+		}
+		for _, p := range ActivePeers(st, n.ID) {
+			r4, r6 := split46(p.RoutedSubnets)
+			own4, own6 = append(own4, r4...), append(own6, r6...)
+		}
 		if n.Isolate {
-			fwd = append(fwd, fmt.Sprintf("iifname %s oifname %s ip saddr %s ip daddr %s drop", i, i, n.CIDR, n.CIDR))
-			if n.CIDR6 != "" {
-				fwd = append(fwd, fmt.Sprintf("iifname %s oifname %s ip6 saddr %s ip6 daddr %s drop", i, i, n.CIDR6, n.CIDR6))
+			fwd = append(fwd, fmt.Sprintf("iifname %s oifname %s ip saddr %s ip daddr %s drop", i, i, set(own4), set(own4)))
+			if len(own6) > 0 {
+				fwd = append(fwd, fmt.Sprintf("iifname %s oifname %s ip6 saddr %s ip6 daddr %s drop", i, i, set(own6), set(own6)))
 			}
 		}
 		fwd = append(fwd, fmt.Sprintf("iifname %s oifname %s accept", i, i))
@@ -478,7 +496,7 @@ func NftRuleset(st *store.State, env Env) string {
 				continue
 			}
 			verdict := "drop"
-			if linked[sortPair(n.ID, o.ID)] {
+			if st.Allows(n.ID, o.ID) {
 				verdict = "accept"
 			}
 			fwd = append(fwd, fmt.Sprintf("iifname %s oifname %s %s", i, strconv.Quote(o.Iface), verdict))
@@ -486,17 +504,9 @@ func NftRuleset(st *store.State, env Env) string {
 		if n.Egress == store.EgressNAT && wan != "" {
 			w := strconv.Quote(wan)
 			fwd = append(fwd, fmt.Sprintf("iifname %s oifname %s accept", i, w))
-			src4, src6 := []string{n.CIDR}, []string{}
-			if n.CIDR6 != "" {
-				src6 = append(src6, n.CIDR6)
-			}
-			for _, p := range ActivePeers(st, n.ID) {
-				r4, r6 := split46(p.RoutedSubnets)
-				src4, src6 = append(src4, r4...), append(src6, r6...)
-			}
-			nat = append(nat, fmt.Sprintf("oifname %s ip saddr %s masquerade", w, set(src4)))
-			if len(src6) > 0 {
-				nat = append(nat, fmt.Sprintf("oifname %s ip6 saddr %s masquerade", w, set(src6)))
+			nat = append(nat, fmt.Sprintf("oifname %s ip saddr %s masquerade", w, set(own4)))
+			if len(own6) > 0 {
+				nat = append(nat, fmt.Sprintf("oifname %s ip6 saddr %s masquerade", w, set(own6)))
 			}
 		} else {
 			// egress=peer leaves via the same wg iface (allowed above); anything else is blocked
@@ -656,13 +666,6 @@ func inputChain(st *store.State, env Env, ifs []string) string {
 
 // SSHGuardRate is how many new SSH connections one address may open before it is dropped.
 const SSHGuardRate = "10/minute burst 10 packets"
-
-func sortPair(a, b string) [2]string {
-	if a > b {
-		return [2]string{b, a}
-	}
-	return [2]string{a, b}
-}
 
 // ----------------------------------------------------------------- ip plan
 

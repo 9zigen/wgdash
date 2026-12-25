@@ -23,8 +23,8 @@ wgdash turns a VPS into a self-hosted WireGuard server with a web dashboard and 
 - Runs several networks. Each one is its own WireGuard interface (`wg0`, `wg1`, …) with its own subnet (IPv4 plus optional IPv6) and UDP port.
 - Lets each network choose its egress. Internet traffic leaves through **VPS NAT**, through an **exit peer** (a home box, another VPS, a residential line), or is **blocked** for a private mesh.
 - Connects sites. A peer can advertise the LAN subnets behind it; the VPS routes them into the tunnel and pushes them to every peer that can reach them.
-- Controls which networks may talk to each other with a link matrix. Everything else is dropped.
-- Can isolate peers, blocking client-to-client traffic inside a network.
+- Controls which networks may talk to each other with a link matrix, both ways or one way. Everything else is dropped.
+- Can isolate peers, blocking traffic between a network's clients and to the LANs behind them.
 - Gives peers public addresses. It forwards the VPS's public IPv4 1:1 to a peer and routes public IPv6 prefixes to it without NAT.
 - Denies inbound traffic by default. The internet reaches only the peers you gave a public address.
 - Sets client routing per peer: full tunnel, split tunnel (AllowedIPs computed from what the peer can reach), or custom. Internet access can be switched off for a single peer.
@@ -149,8 +149,9 @@ Put the home router (static IP and IPv6) and the sites in one VPS-NAT network, a
 | Reach only private resources | Peer routing **Split tunnel** |
 | Exit through your home connection | Create a network *via-home*, add the home box as a peer, set egress **Exit peer → home box**. Run the generated config on it with `wg-quick` (it includes forwarding and NAT PostUp rules). Clients in that network use full tunnel. |
 | Office LAN reachable from the VPN | Add the office router as a peer with routed subnet `192.168.10.0/24`. Leave **Masquerade (NAT)** on, or choose **Routed** and add a route on the LAN router back to the VPN subnets. |
-| Servers that road-warriors can reach but that have no internet | Network *servers* with egress **None**, linked to *roadwarriors* in **Routing → Network links** |
+| Servers that road-warriors can reach but that have no internet | Network *servers* with egress **None**. In **Routing → Network links**, tick *roadwarriors → servers*. |
 | Guests who can't see each other | Turn on **Isolate peers** for the network |
+| Devices you can reach but that can't see each other or you | Turn on **Isolate peers** for their network, keep your own device in another one, and in **Routing → Network links** tick only *yours → theirs*. Re-import split-tunnel configs on both sides afterwards. |
 
 ## Dashboard access and security
 

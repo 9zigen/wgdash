@@ -4,6 +4,7 @@
  * the live status, so they can be tested without a page.
  */
 import type { AppState, ConnEvent, ConnLog, ConnRefusal, Network, Peer, Status } from "@/lib/api"
+import { listText } from "@/lib/format"
 
 /** "moved" is a peer's address changing while connected. */
 export type Filter = "all" | "refused" | "harmless" | "moved"
@@ -300,9 +301,6 @@ const QUIET_MIN_SESSIONS = 3
 const QUIET_FACTOR = 3
 /** This many address changes within an hour is one device fighting another for the peer. */
 const FLAP_CHANGES = 4
-
-/** "a and b", "a, b and c" */
-const listText = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`)
 
 /** A refusal that proves the tunnel was up: data from the peer, dropped for its source address. */
 export const provesSession = (e: ConnEvent) => e.kind === "rejected" && e.reason === "bad-source" && !!e.peer_id

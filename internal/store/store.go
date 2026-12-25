@@ -168,6 +168,14 @@ type State struct {
 	Networks []Network   `json:"networks"`
 	Peers    []Peer      `json:"peers"`
 	Links    [][2]string `json:"links"`
+	// OneWay links are {from, to}: from may open connections to to, which can only reply.
+	OneWay [][2]string `json:"one_way"`
+}
+
+// Allows reports whether peers in network from may open connections to network to.
+func (st *State) Allows(from, to string) bool {
+	return slices.Contains(st.Links, [2]string{from, to}) || slices.Contains(st.Links, [2]string{to, from}) ||
+		slices.Contains(st.OneWay, [2]string{from, to})
 }
 
 // ----------------------------------------------------------------------------- keys
@@ -333,6 +341,9 @@ func load(path string) (*State, error) {
 	if st.Links == nil {
 		st.Links = [][2]string{}
 	}
+	if st.OneWay == nil {
+		st.OneWay = [][2]string{}
+	}
 	if st.Peers == nil {
 		st.Peers = []Peer{}
 	}
@@ -374,7 +385,7 @@ func NewState(iface string, port int, cidr string) *State {
 			PrivateKey: priv, PublicKey: pub,
 		}},
 		Peers: []Peer{},
-		Links: [][2]string{},
+		Links: [][2]string{}, OneWay: [][2]string{},
 	}
 }
 
@@ -778,7 +789,7 @@ func Validate(st *State) error {
 		}
 	}
 
-	for _, l := range st.Links {
+	for _, l := range slices.Concat(st.Links, st.OneWay) {
 		if st.Network(l[0]) == nil || st.Network(l[1]) == nil || l[0] == l[1] {
 			return verr("invalid network link")
 		}
@@ -951,21 +962,25 @@ func (s *Store) DeleteNetwork(id string) error {
 			}
 		}
 		st.Peers = peers
-		links := [][2]string{}
-		for _, l := range st.Links {
-			if l[0] != id && l[1] != id {
-				links = append(links, l)
-			}
-		}
-		st.Links = links
+		gone := func(l [2]string) bool { return l[0] == id || l[1] == id }
+		st.Links = slices.DeleteFunc(st.Links, gone)
+		st.OneWay = slices.DeleteFunc(st.OneWay, gone)
 		return nil
 	})
 }
 
-func (s *Store) SetLinks(links [][2]string) error {
+// SetLinks replaces all links: links work both ways, oneWay are {from, to}. A one-way link in
+// each direction is the same as an ordinary one and is stored as that.
+func (s *Store) SetLinks(links, oneWay [][2]string) error {
+	links, oneWay = slices.Clone(links), slices.Clone(oneWay)
+	for _, l := range oneWay {
+		if slices.Contains(oneWay, [2]string{l[1], l[0]}) {
+			links = append(links, l)
+		}
+	}
 	return s.mutate(func(st *State) error {
 		seen := map[[2]string]bool{}
-		st.Links = [][2]string{}
+		st.Links, st.OneWay = [][2]string{}, [][2]string{}
 		for _, l := range links {
 			if l[0] > l[1] {
 				l[0], l[1] = l[1], l[0]
@@ -973,6 +988,11 @@ func (s *Store) SetLinks(links [][2]string) error {
 			if !seen[l] {
 				seen[l] = true
 				st.Links = append(st.Links, l)
+			}
+		}
+		for _, l := range oneWay {
+			if !st.Allows(l[0], l[1]) {
+				st.OneWay = append(st.OneWay, l)
 			}
 		}
 		return nil

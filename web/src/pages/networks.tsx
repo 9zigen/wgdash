@@ -452,7 +452,10 @@ function NetworkDialog({
               </Field>
             )}
 
-            <SwitchRow title="Isolate peers" description="Block peer-to-peer traffic inside this network.">
+            <SwitchRow
+              title="Isolate peers"
+              description="Peers in this network can't reach each other or the LANs behind each other."
+            >
               <Switch checked={f.isolate} onCheckedChange={(v) => set("isolate", v)} />
             </SwitchRow>
 

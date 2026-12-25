@@ -1,4 +1,5 @@
 import * as React from "react"
+import { useQueryClient } from "@tanstack/react-query"
 import { ArrowRightIcon, RefreshCwIcon } from "lucide-react"
 import { toast } from "sonner"
 
@@ -8,7 +9,8 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Checkbox } from "@/components/ui/checkbox"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { api, type AppState, useApiMutation, usePlan } from "@/lib/api"
+import { api, type AppState, type MutationResult, type Network, useApiMutation, usePlan } from "@/lib/api"
+import { allows, describeLink, type Links, newRoutesHint, setWay } from "@/lib/links"
 import { AccessMatrix } from "@/components/access-matrix"
 import { EgressBadge } from "@/pages/networks"
 
@@ -22,26 +24,29 @@ function Code({ children }: { children: React.ReactNode }) {
 
 export function RoutingPage({ state }: { state: AppState }) {
   const nets = state.networks
-  const linked = (a: string, b: string) => state.links.some(([x, y]) => (x === a && y === b) || (x === b && y === a))
-  const setLinks = useApiMutation((links: [string, string][]) => api("PUT", "/api/links", { links }))
-  const nameOf = (id: string) => nets.find((n) => n.id === id)?.name ?? id
+  const qc = useQueryClient()
+  const setLinks = useApiMutation(async (next: Links) => {
+    const res = await api<MutationResult>("PUT", "/api/links", next)
+    // show it right away: the next click builds on these links, so it must not see the old ones
+    qc.setQueryData<AppState>(["state"], (s) => s && { ...s, ...next })
+    return res
+  })
   // A link changes who can reach whom, so say what just changed and keep it one click from undone.
-  const toggleLink = (a: string, b: string, on: boolean) => {
-    const before = state.links
-    const rest = before.filter(([x, y]) => !((x === a && y === b) || (x === b && y === a)))
-    const fail = (e: Error) => toast.error(e.message)
-    setLinks.mutate(on ? [...rest, [a, b]] : rest, {
-      onError: fail,
+  const toggle = (a: Network, b: Network, open: boolean, undoing = false) => {
+    // not the state from when the toast appeared: undoing one box must keep what changed since
+    const now = qc.getQueryData<AppState>(["state"]) ?? state
+    const next = setWay(now, a.id, b.id, open)
+    const { title, description } = describeLink(next, a, b)
+    const isNew = open && !allows(now, b.id, a.id)
+    setLinks.mutate(next, {
+      onError: (e) => toast.error(e.message),
       onSuccess: () =>
-        toast.success(on ? `${nameOf(a)} and ${nameOf(b)} linked` : `${nameOf(a)} and ${nameOf(b)} unlinked`, {
-          description: on
-            ? "Peers in each network can now reach the other one."
-            : "Traffic between them is dropped from now on.",
+        toast.success(title, {
+          description: [description, isNew && !undoing && newRoutesHint(state.peers, a.id, b.id)]
+            .filter(Boolean)
+            .join(" "),
           duration: 10000,
-          action: {
-            label: "Undo",
-            onClick: () => setLinks.mutate(before, { onError: fail, onSuccess: () => toast.success("Links restored") }),
-          },
+          action: undoing ? undefined : { label: "Undo", onClick: () => toggle(a, b, !open, true) },
         }),
     })
   }
@@ -55,7 +60,8 @@ export function RoutingPage({ state }: { state: AppState }) {
         <CardHeader>
           <CardTitle>Network links</CardTitle>
           <CardDescription>
-            Allow traffic between two networks (both directions). Everything not linked is dropped.
+            Tick a box to let peers in one network (row) open connections to peers in another (column). Replies always
+            get back. Tick both directions to let either side connect; anything not ticked is dropped.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -65,7 +71,7 @@ export function RoutingPage({ state }: { state: AppState }) {
             <Table className="[&_td:first-child]:pl-0 [&_th:first-child]:pl-0">
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
-                  <TableHead />
+                  <TableHead>From ↓ / to →</TableHead>
                   {nets.map((n) => (
                     <TableHead key={n.id} className="text-center">
                       {n.name}
@@ -86,10 +92,10 @@ export function RoutingPage({ state }: { state: AppState }) {
                         ) : (
                           <Checkbox
                             className="relative after:absolute after:-inset-3 after:content-['']"
-                            aria-label={`Link ${a.name} and ${b.name}`}
-                            checked={linked(a.id, b.id)}
+                            aria-label={`${a.name} can connect to ${b.name}`}
+                            checked={allows(state, a.id, b.id)}
                             disabled={setLinks.isPending}
-                            onCheckedChange={(v) => toggleLink(a.id, b.id, v === true)}
+                            onCheckedChange={(v) => toggle(a, b, v === true)}
                           />
                         )}
                       </TableCell>
@@ -109,10 +115,12 @@ export function RoutingPage({ state }: { state: AppState }) {
         </CardHeader>
         <CardContent className="grid gap-3">
           {nets.map((n) => {
-            const others = state.links
-              .filter((l) => l.includes(n.id))
-              .map((l) => nets.find((x) => x.id === (l[0] === n.id ? l[1] : l[0]))!)
-            const reach = new Set([n.id, ...others.map((o) => o.id)])
+            const others = nets
+              .filter((o) => o.id !== n.id)
+              .map((o) => ({ o, out: allows(state, n.id, o.id), back: allows(state, o.id, n.id) }))
+              .filter((l) => l.out || l.back)
+            // in an isolated network the LANs behind its peers are out of reach too
+            const reach = new Set([...(n.isolate ? [] : [n.id]), ...others.filter((l) => l.out).map((l) => l.o.id)])
             const sites = state.peers.filter((p) => p.enabled && p.routed_subnets.length && reach.has(p.network_id))
             const pubs = state.peers.filter(
               (p) => p.enabled && p.network_id === n.id && (p.public_ipv4_resolved || p.public_prefixes.length),
@@ -127,9 +135,10 @@ export function RoutingPage({ state }: { state: AppState }) {
                 <span className="font-mono text-xs text-muted-foreground">{n.cidr}</span>
                 <ArrowRightIcon className="size-4 text-muted-foreground" />
                 <EgressBadge n={n} state={state} />
-                {others.map((o) => (
-                  <Badge key={o.id} variant="secondary">
-                    ↔ {o.name} <span className="font-mono">{o.cidr}</span>
+                {others.map(({ o, out, back }) => (
+                  <Badge key={o.id} variant={out ? "secondary" : "outline"}>
+                    {out && back ? "↔" : out ? "→" : "←"} {o.name} <span className="font-mono">{o.cidr}</span>
+                    {!out && " (replies only)"}
                   </Badge>
                 ))}
                 {sites.map((p) => (

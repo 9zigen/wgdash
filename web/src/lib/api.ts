@@ -67,7 +67,10 @@ export interface AppState {
   }
   networks: Network[]
   peers: Peer[]
+  /** pairs of networks whose peers may connect to each other */
   links: [string, string][]
+  /** [from, to]: peers in from may connect to those in to, which can only reply */
+  one_way: [string, string][]
   last_apply: { errors: string[]; at: number }
   warnings: string[]
   dry_run: boolean

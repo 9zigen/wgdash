@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -170,7 +171,7 @@ func TestLinksAndIsolation(t *testing.T) {
 	if err := s.UpdateNetwork(a.ID, in); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetLinks([][2]string{{a.ID, bid}}); err != nil {
+	if err := s.SetLinks([][2]string{{a.ID, bid}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	p := mustPeer(t, s, store.PeerInput{Name: ptr("p"), NetworkID: &a.ID, Routing: ptr("split")})
@@ -181,12 +182,117 @@ func TestLinksAndIsolation(t *testing.T) {
 	nft := NftRuleset(st, env0)
 	for _, want := range []string{
 		`iifname "wg0" oifname "wg1" accept`,
-		`iifname "wg0" oifname "wg0" ip saddr 10.8.0.0/24 ip daddr 10.8.0.0/24 drop`,
+		`iifname "wg0" oifname "wg0" ip saddr { 10.8.0.0/24 } ip daddr { 10.8.0.0/24 } drop`,
 		`oifname "eth0" ip saddr { 10.8.0.0/24 } masquerade`,
 	} {
 		if !strings.Contains(nft, want) {
 			t.Errorf("nft missing %q", want)
 		}
+	}
+}
+
+func TestOneWayLink(t *testing.T) {
+	s := newStore(t)
+	home := net0(s).ID
+	guests, err := s.AddNetwork(store.NetworkInput{Name: "guests", Iface: "wg1", Port: 51821, CIDR: "10.9.0.0/24", Egress: "none", Isolate: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetLinks(nil, [][2]string{{home, guests}}); err != nil {
+		t.Fatal(err)
+	}
+	me := mustPeer(t, s, store.PeerInput{Name: ptr("me"), NetworkID: &home, Routing: ptr("split")})
+	guest := mustPeer(t, s, store.PeerInput{Name: ptr("guest"), NetworkID: &guests, Routing: ptr("split")})
+	other := mustPeer(t, s, store.PeerInput{Name: ptr("other"), NetworkID: &guests, Routing: ptr("split")})
+	st := s.Snapshot()
+
+	if got := Reaches(st)[me.ID]; !slices.Equal(got, []string{guest.ID, other.ID}) {
+		t.Errorf("me reaches %v, want both guests", got)
+	}
+	if got := Reaches(st)[guest.ID]; len(got) != 0 {
+		t.Errorf("a guest reaches %v, want nobody", got)
+	}
+	// the guest still needs the route, or its replies would leave outside the tunnel
+	if got := ClientAllowedIPs(st, guest); !slices.Contains(got, "10.8.0.0/24") {
+		t.Errorf("guest routes = %v, want the way back to 10.8.0.0/24", got)
+	}
+
+	nft := NftRuleset(st, env0)
+	reply := strings.Index(nft, "ct state established,related accept")
+	drop := strings.Index(nft, `iifname "wg1" oifname "wg0" drop`)
+	if reply < 0 || drop < 0 || reply > drop {
+		t.Errorf("replies must be accepted before the way back is dropped:\n%s", nft)
+	}
+	if !strings.Contains(nft, `iifname "wg0" oifname "wg1" accept`) || strings.Contains(nft, `iifname "wg1" oifname "wg0" accept`) {
+		t.Errorf("only wg0 may open connections:\n%s", nft)
+	}
+}
+
+func TestIsolationCoversLANs(t *testing.T) {
+	s := newStore(t)
+	n := net0(s)
+	in := netIn(n)
+	in.Isolate = true
+	if err := s.UpdateNetwork(n.ID, in); err != nil {
+		t.Fatal(err)
+	}
+	mustPeer(t, s, store.PeerInput{Name: ptr("router"), NetworkID: &n.ID, RoutedSubnets: &[]string{"192.168.88.0/24"}})
+	cam := mustPeer(t, s, store.PeerInput{Name: ptr("cam"), NetworkID: &n.ID, Routing: ptr("split")})
+	st := s.Snapshot()
+
+	nft := NftRuleset(st, env0)
+	drop := strings.Index(nft, `iifname "wg0" oifname "wg0" ip saddr { 10.8.0.0/24, 192.168.88.0/24 } ip daddr { 10.8.0.0/24, 192.168.88.0/24 } drop`)
+	accept := strings.Index(nft, `iifname "wg0" oifname "wg0" accept`)
+	if drop < 0 || drop > accept {
+		t.Errorf("the LAN behind router is not isolated:\n%s", nft)
+	}
+	if got := ClientAllowedIPs(st, cam); !slices.Equal(got, []string{"10.8.0.0/24"}) {
+		t.Errorf("cam routes = %v, want no route to a LAN it can't reach", got)
+	}
+
+	// peers of a linked network still get to that LAN
+	b, err := s.AddNetwork(store.NetworkInput{Name: "b", Iface: "wg1", Port: 51821, CIDR: "10.9.0.0/24", Egress: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetLinks(nil, [][2]string{{b, n.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	me := mustPeer(t, s, store.PeerInput{Name: ptr("me"), NetworkID: &b})
+	if got := ClientAllowedIPs(s.Snapshot(), me); !slices.Contains(got, "192.168.88.0/24") {
+		t.Errorf("me routes = %v, want the LAN behind router", got)
+	}
+}
+
+func TestReachesNeedsRoutesBothWays(t *testing.T) {
+	s := newStore(t)
+	n := net0(s).ID
+	a := mustPeer(t, s, store.PeerInput{Name: ptr("a"), NetworkID: &n, Routing: ptr("split")})
+	custom := mustPeer(t, s, store.PeerInput{Name: ptr("custom"), NetworkID: &n, Routing: ptr("custom"), ClientAllowedIPs: &[]string{"172.16.0.0/16"}})
+	if got := Reaches(s.Snapshot())[a.ID]; len(got) != 0 {
+		t.Errorf("a reaches %v, but custom has no route back", got)
+	}
+	if err := s.UpdatePeer(custom.ID, store.PeerInput{ClientAllowedIPs: &[]string{a.Address + "/32"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := Reaches(s.Snapshot())[a.ID]; !slices.Equal(got, []string{custom.ID}) {
+		t.Errorf("a reaches %v, want custom", got)
+	}
+}
+
+// The dashboard asks for this on every load. Count allocations rather than time, so the test says
+// the same on any machine: they must grow with the peers, not with the pairs of peers.
+func TestReachesScales(t *testing.T) {
+	st := newStore(t).Snapshot()
+	for i := range 200 {
+		st.Peers = append(st.Peers, store.Peer{ID: strconv.Itoa(i), NetworkID: st.Networks[0].ID, Enabled: true,
+			Routing: store.RoutingSplit, Address: fmt.Sprintf("10.8.0.%d", i+2)})
+	}
+	if got := len(Reaches(st)["0"]); got != 199 {
+		t.Fatalf("peer 0 reaches %d peers, want 199", got)
+	}
+	if perPeer := testing.AllocsPerRun(1, func() { Reaches(st) }) / 200; perPeer > 100 {
+		t.Errorf("%.0f allocations per peer: are routes worked out for every pair again?", perPeer)
 	}
 }
 
@@ -341,7 +447,7 @@ func TestScenarioLANBridge(t *testing.T) {
 	if EffectiveRouting(st, a) != "split" || Internet(st, a) != "local" {
 		t.Errorf("routing=%s internet=%s", EffectiveRouting(st, a), Internet(st, a))
 	}
-	if got := Reaches(st, a); len(got) != 2 {
+	if got := Reaches(st)[a.ID]; len(got) != 2 {
 		t.Errorf("reaches = %v", got)
 	}
 	conf := ClientConf(st, a, env0)
@@ -372,7 +478,7 @@ func TestScenarioCombination(t *testing.T) {
 	if got := ClientAllowedIPs(st, site); !slices.Equal(got, []string{"10.8.0.0/24", "192.168.1.0/24", "2001:db8:200::/56"}) {
 		t.Errorf("site AllowedIPs = %v", got)
 	}
-	if !slices.Contains(Reaches(st, site), h.ID) || !slices.Contains(Reaches(st, h), site.ID) {
+	if !slices.Contains(Reaches(st)[site.ID], h.ID) || !slices.Contains(Reaches(st)[h.ID], site.ID) {
 		t.Error("home and office should reach each other")
 	}
 	if Internet(st, phone) != "vps" || Internet(st, site) != "local" {

@@ -3,6 +3,13 @@
 Release notes for wgdash. The dashboard shows a new version's section before you update, and the
 running version's section afterward.
 
+## v0.1.27
+
+- **One-way network links.** In **Routing → Network links**, each box now lets the network in that row connect to the one in that column. Tick one box and the other side can only reply; tick both for a link that works both ways. Existing links keep working both ways. After linking networks, the message names the peers that need their config again.
+- **Isolate peers now covers LANs.** Peers in an isolated network can no longer reach the LANs behind each other. Before, only the peers' own addresses were blocked. If you rely on that access, turn isolation off for that network. Peers in linked networks still reach those LANs.
+- The access matrix shows a connection only when both peers have a route to each other. Before, it ignored a missing route on the far side, which custom routes can cause.
+- **Undo** after changing a link reverses only that change, not later ones.
+
 ## v0.1.26
 
 - Saving no longer fails with "wg0: cannot create the interface" when `wg0` was created but never set up, for example because wgdash was stopped halfway. wgdash now takes such an interface over. One that has a key, an address or peers, like a wg-quick tunnel, is still left alone.

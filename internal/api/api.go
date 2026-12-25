@@ -227,6 +227,7 @@ type StateView struct {
 	Networks  []NetworkView `json:"networks"`
 	Peers     []PeerView    `json:"peers"`
 	Links     [][2]string   `json:"links"`
+	OneWay    [][2]string   `json:"one_way"`
 	LastApply ApplyResult   `json:"last_apply"`
 	Warnings  []string      `json:"warnings"`
 	DryRun    bool          `json:"dry_run"`
@@ -245,7 +246,7 @@ func (s *Server) stateView() StateView {
 	env := s.Sys.Env(st)
 	wanAddrs := s.Sys.WANAddrs(env.WAN)
 	keepTCP, keepUDP := render.KeepPorts(st, env)
-	v := StateView{Links: st.Links, DryRun: s.Sys.DryRun, Update: s.updateInfo(), Networks: []NetworkView{}, Peers: []PeerView{},
+	v := StateView{Links: st.Links, OneWay: st.OneWay, DryRun: s.Sys.DryRun, Update: s.updateInfo(), Networks: []NetworkView{}, Peers: []PeerView{},
 		Warnings: warnings(st, env, wanAddrs),
 		Settings: SettingsView{Endpoint: st.Settings.Endpoint, WANIface: st.Settings.WANIface,
 			DefaultDNS: st.Settings.DefaultDNS, KeepPorts: st.Settings.KeepPorts, WANDetected: s.Sys.DetectWAN(),
@@ -271,11 +272,12 @@ func (s *Server) stateView() StateView {
 		nv.PrivateKey = ""
 		v.Networks = append(v.Networks, nv)
 	}
+	reaches := render.Reaches(st)
 	for i := range st.Peers {
 		p := &st.Peers[i]
 		pv := PeerView{Peer: *p, HasPrivateKey: p.PrivateKey != "", IsExit: render.IsExit(st, p),
 			EffectiveRouting: render.EffectiveRouting(st, p), Internet: render.Internet(st, p),
-			Reaches: render.Reaches(st, p), PublicIPv4Resolved: render.PublicIPv4(p, env),
+			Reaches: reaches[p.ID], PublicIPv4Resolved: render.PublicIPv4(p, env),
 			ClientAllowedIPsEffective: render.ClientAllowedIPs(st, p), ServerAllowedIPs: render.ServerAllowedIPs(st, p)}
 		pv.PrivateKey, pv.PSK = "", ""
 		v.Peers = append(v.Peers, pv)
@@ -428,12 +430,13 @@ func (s *Server) Handler() http.Handler {
 	}))
 	mux.HandleFunc("PUT /api/links", s.auth(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			Links [][2]string `json:"links"`
+			Links  [][2]string `json:"links"`
+			OneWay [][2]string `json:"one_way"`
 		}
 		if !decode(w, r, &in) {
 			return
 		}
-		if err := s.Store.SetLinks(in.Links); err != nil {
+		if err := s.Store.SetLinks(in.Links, in.OneWay); err != nil {
 			writeErr(w, err)
 			return
 		}

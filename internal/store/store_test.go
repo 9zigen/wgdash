@@ -122,6 +122,67 @@ func TestIPv6SubnetMustFitHostRange(t *testing.T) {
 	}
 }
 
+func TestLinks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	s := open(t, path)
+	a := s.Snapshot().Networks[0].ID
+	b, err := s.AddNetwork(NetworkInput{Name: "b", Iface: "wg1", Port: 51821, CIDR: "10.9.0.0/24", Egress: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ab, ba := [2]string{a, b}, [2]string{b, a}
+	for _, c := range []struct {
+		name          string
+		links, oneWay [][2]string
+		there, back   bool
+		wantOneWay    int
+	}{
+		{"none", nil, nil, false, false, 0},
+		{"both ways", [][2]string{ba}, nil, true, true, 0},
+		{"one way", nil, [][2]string{ab, ab}, true, false, 1},
+		{"the other way", nil, [][2]string{ba}, false, true, 1},
+		{"one way each is both ways", nil, [][2]string{ab, ba}, true, true, 0},
+		{"both ways wins", [][2]string{ab}, [][2]string{ba}, true, true, 0},
+	} {
+		if err := s.SetLinks(c.links, c.oneWay); err != nil {
+			t.Fatal(err)
+		}
+		st := open(t, path).Snapshot()
+		if st.Allows(a, b) != c.there || st.Allows(b, a) != c.back || len(st.OneWay) != c.wantOneWay {
+			t.Errorf("%s: links %v, one way %v", c.name, st.Links, st.OneWay)
+		}
+	}
+	if err := s.SetLinks(nil, [][2]string{{a, "nope"}}); err == nil {
+		t.Error("one-way link to an unknown network accepted")
+	}
+
+	// a one-way link survives a backup and goes away with its network
+	if err := s.SetLinks(nil, [][2]string{ab}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := EncodeBackup(s.Export(), "v9.9.9", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := DecodeBackup(data, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := open(t, filepath.Join(t.TempDir(), "state.json"))
+	if err := dst.Restore(in); err != nil {
+		t.Fatal(err)
+	}
+	if st := dst.Snapshot(); !st.Allows(a, b) || st.Allows(b, a) {
+		t.Errorf("restored one way = %v", st.OneWay)
+	}
+	if err := s.DeleteNetwork(b); err != nil {
+		t.Fatal(err)
+	}
+	if st := s.Snapshot(); len(st.OneWay) != 0 {
+		t.Errorf("one way after deleting the network = %v", st.OneWay)
+	}
+}
+
 func TestBackupRestore(t *testing.T) {
 	src := open(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := src.SetPassword("source password"); err != nil {
