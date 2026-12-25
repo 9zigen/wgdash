@@ -2,6 +2,7 @@ package render
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -223,6 +224,7 @@ func TestOneWayLink(t *testing.T) {
 	if reply < 0 || drop < 0 || reply > drop {
 		t.Errorf("replies must be accepted before the way back is dropped:\n%s", nft)
 	}
+	nftCheck(t, nft)
 	if !strings.Contains(nft, `iifname "wg0" oifname "wg1" accept`) || strings.Contains(nft, `iifname "wg1" oifname "wg0" accept`) {
 		t.Errorf("only wg0 may open connections:\n%s", nft)
 	}
@@ -236,11 +238,13 @@ func TestIsolationCoversLANs(t *testing.T) {
 	if err := s.UpdateNetwork(n.ID, in); err != nil {
 		t.Fatal(err)
 	}
-	mustPeer(t, s, store.PeerInput{Name: ptr("router"), NetworkID: &n.ID, RoutedSubnets: &[]string{"192.168.88.0/24"}})
+	mustPeer(t, s, store.PeerInput{Name: ptr("router"), NetworkID: &n.ID, RoutedSubnets: &[]string{"192.168.88.0/24", "fd88::/64"}})
 	cam := mustPeer(t, s, store.PeerInput{Name: ptr("cam"), NetworkID: &n.ID, Routing: ptr("split")})
 	st := s.Snapshot()
 
 	nft := NftRuleset(st, env0)
+	nftCheck(t, nft)
+	contains(t, nft, `iifname "wg0" oifname "wg0" ip6 saddr { fd88::/64 } ip6 daddr { fd88::/64 } drop`)
 	drop := strings.Index(nft, `iifname "wg0" oifname "wg0" ip saddr { 10.8.0.0/24, 192.168.88.0/24 } ip daddr { 10.8.0.0/24, 192.168.88.0/24 } drop`)
 	accept := strings.Index(nft, `iifname "wg0" oifname "wg0" accept`)
 	if drop < 0 || drop > accept {
@@ -340,17 +344,23 @@ func TestValidation(t *testing.T) {
 	}
 }
 
+// nftCheck has the real nft parse the ruleset. That takes Linux and root, so elsewhere it lets the
+// test pass unchecked; CI sets WGDASH_REQUIRE_NFT to make that a failure.
 func nftCheck(t *testing.T, ruleset string) {
 	t.Helper()
+	unchecked := t.Logf
+	if os.Getenv("WGDASH_REQUIRE_NFT") != "" {
+		unchecked = t.Fatalf
+	}
 	if _, err := exec.LookPath("nft"); err != nil {
-		t.Log("nft not installed: syntax not checked")
+		unchecked("nft not installed: syntax not checked")
 		return
 	}
 	cmd := exec.Command("nft", "-c", "-f", "-")
 	cmd.Stdin = strings.NewReader(ruleset)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		if strings.Contains(string(out), "Operation not permitted") {
-			t.Log("nft -c needs CAP_NET_ADMIN: syntax not checked")
+			unchecked("nft -c needs root: syntax not checked")
 			return
 		}
 		t.Fatalf("nft rejected ruleset: %s\n%s", out, ruleset)
@@ -500,23 +510,13 @@ func TestScenarioCombination(t *testing.T) {
 }
 
 func TestNftSyntax(t *testing.T) {
-	if _, err := exec.LookPath("nft"); err != nil {
-		t.Skip("nft not installed")
-	}
 	s := newStore(t)
 	nid := net0(s).ID
 	mustPeer(t, s, store.PeerInput{Name: ptr("home"), NetworkID: &nid, RoutedSubnets: &[]string{"192.168.1.0/24, fd77::/64"}})
 	if _, err := s.AddNetwork(store.NetworkInput{Name: "b", Iface: "wg1", Port: 51821, CIDR: "10.9.0.0/24", CIDR6: "fd09::/64", Isolate: true}); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("nft", "-c", "-f", "-")
-	cmd.Stdin = strings.NewReader(NftRuleset(s.Snapshot(), env0))
-	if out, err := cmd.CombinedOutput(); err != nil {
-		if strings.Contains(string(out), "Operation not permitted") {
-			t.Skip("nft -c needs CAP_NET_ADMIN")
-		}
-		t.Fatalf("nft rejected ruleset: %s", out)
-	}
+	nftCheck(t, NftRuleset(s.Snapshot(), env0))
 }
 
 // VPN-only dashboard: its port is accepted only from the tunnels and loopback.

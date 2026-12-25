@@ -21,6 +21,10 @@ jobs:
       - run: make web
       - run: make lint
       - run: make test
+      # again as root: only then can nft check the firewall rules, and here it must
+      - run: |
+          go test -c -o /tmp/render.test ./internal/render
+          cd internal/render && sudo WGDASH_REQUIRE_NFT=1 /tmp/render.test
       - run: bash -n deploy/install.sh
       - run: make dist
       - uses: actions/upload-artifact@v4
