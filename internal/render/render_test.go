@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/9zigen/wireguard-vps/internal/store"
+	"github.com/9zigen/wgdash/internal/store"
 )
 
 func ptr[T any](v T) *T { return &v }

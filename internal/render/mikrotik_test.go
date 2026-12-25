@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/9zigen/wireguard-vps/internal/store"
+	"github.com/9zigen/wgdash/internal/store"
 )
 
 func TestMikroTikInboundMode(t *testing.T) {

@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/9zigen/wireguard-vps/internal/render"
-	"github.com/9zigen/wireguard-vps/internal/store"
+	"github.com/9zigen/wgdash/internal/render"
+	"github.com/9zigen/wgdash/internal/store"
 )
 
 type System struct {

@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/9zigen/wireguard-vps/internal/render"
-	"github.com/9zigen/wireguard-vps/internal/store"
+	"github.com/9zigen/wgdash/internal/render"
+	"github.com/9zigen/wgdash/internal/store"
 )
 
 // This file looks after the VPS itself: which ports sshd uses (the host firewall never closes

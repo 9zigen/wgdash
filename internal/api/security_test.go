@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/9zigen/wireguard-vps/internal/auth"
-	"github.com/9zigen/wireguard-vps/internal/store"
-	"github.com/9zigen/wireguard-vps/internal/system"
+	"github.com/9zigen/wgdash/internal/auth"
+	"github.com/9zigen/wgdash/internal/store"
+	"github.com/9zigen/wgdash/internal/system"
 )
 
 func newTestServer(t *testing.T) (*Server, *store.Store, *client) {

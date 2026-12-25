@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/9zigen/wireguard-vps/internal/auth"
-	"github.com/9zigen/wireguard-vps/internal/store"
+	"github.com/9zigen/wgdash/internal/auth"
+	"github.com/9zigen/wgdash/internal/store"
 )
 
 const (

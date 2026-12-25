@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/9zigen/wireguard-vps/internal/store"
+	"github.com/9zigen/wgdash/internal/store"
 )
 
 // MikroTik export: a RouterOS 7 script that adds a *new* WireGuard interface for this peer

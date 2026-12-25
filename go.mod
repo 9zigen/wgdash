@@ -1,4 +1,4 @@
-module github.com/9zigen/wireguard-vps
+module github.com/9zigen/wgdash
 
 go 1.26.0
 

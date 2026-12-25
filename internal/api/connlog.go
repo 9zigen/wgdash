@@ -6,8 +6,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/9zigen/wireguard-vps/internal/connlog"
-	"github.com/9zigen/wireguard-vps/internal/store"
+	"github.com/9zigen/wgdash/internal/connlog"
+	"github.com/9zigen/wgdash/internal/store"
 )
 
 // connPoll is how often the tracker compares WireGuard status snapshots.

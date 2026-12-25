@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/9zigen/wireguard-vps/internal/connlog"
-	"github.com/9zigen/wireguard-vps/internal/store"
-	"github.com/9zigen/wireguard-vps/internal/system"
+	"github.com/9zigen/wgdash/internal/connlog"
+	"github.com/9zigen/wgdash/internal/store"
+	"github.com/9zigen/wgdash/internal/system"
 )
 
 func TestConnLogAPI(t *testing.T) {

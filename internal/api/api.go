@@ -22,11 +22,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/9zigen/wireguard-vps/internal/connlog"
-	"github.com/9zigen/wireguard-vps/internal/render"
-	"github.com/9zigen/wireguard-vps/internal/store"
-	"github.com/9zigen/wireguard-vps/internal/system"
-	"github.com/9zigen/wireguard-vps/internal/update"
+	"github.com/9zigen/wgdash/internal/connlog"
+	"github.com/9zigen/wgdash/internal/render"
+	"github.com/9zigen/wgdash/internal/store"
+	"github.com/9zigen/wgdash/internal/system"
+	"github.com/9zigen/wgdash/internal/update"
 )
 
 const (
