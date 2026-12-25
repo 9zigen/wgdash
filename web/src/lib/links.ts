@@ -42,11 +42,14 @@ export function describeLink(l: Links, a: Net, b: Net): { title: string; descrip
 
 type Device = Pick<Peer, "name" | "network_id" | "enabled" | "effective_routing" | "routed_subnets" | "site_nat">
 
-/** What is left to do on devices that don't know the way to a new network yet. */
-function reimportHint(peers: Device[], network: string): string {
+/**
+ * What is left to do on devices that don't know the way to a new network yet. A message that goes
+ * away by itself keeps the list short; one that stays names every device.
+ */
+function reimportHint(peers: Device[], network: string, everyName = false): string {
   const shortList = (of: Device[]) => {
     const names = of.map((p) => p.name)
-    return names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : names
+    return names.length > 3 && !everyName ? [...names.slice(0, 2), `${names.length - 2} more`] : names
   }
   // a gateway that masquerades lists the networks it translates in its config, even in full tunnel
   const gateway = (p: Device) => p.site_nat && p.routed_subnets.length > 0
@@ -61,10 +64,11 @@ function reimportHint(peers: Device[], network: string): string {
 }
 
 /** What is left to do when networks a and b were just linked. */
-export function newRoutesHint(peers: Device[], a: string, b: string): string {
+export function newRoutesHint(peers: Device[], a: string, b: string, everyName = false): string {
   return reimportHint(
     peers.filter((p) => p.enabled && [a, b].includes(p.network_id)),
     "the other network",
+    everyName,
   )
 }
 

@@ -22,9 +22,40 @@ function Code({ children }: { children: React.ReactNode }) {
   )
 }
 
+/**
+ * Links ticked in this browser whose devices may still have the old config, as "a|b" network ids.
+ * The server cannot see which config a device runs, so the reminder stays until it is dismissed.
+ */
+const NOTES_KEY = "wgdash-link-notes"
+const pairKey = (a: string, b: string) => [a, b].sort().join("|")
+function loadNotes(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(NOTES_KEY) ?? "[]")
+    return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []
+  } catch {
+    return []
+  }
+}
+
 export function RoutingPage({ state }: { state: AppState }) {
   const nets = state.networks
   const qc = useQueryClient()
+  const [notes, setNotes] = React.useState(loadNotes)
+  const saveNotes = (next: string[]) => {
+    setNotes(next)
+    try {
+      localStorage.setItem(NOTES_KEY, JSON.stringify(next))
+    } catch {
+      // private mode: the reminder lasts until the page is reloaded
+    }
+  }
+  // only links that still exist, between networks that still exist, with a device left to update
+  const reminders = notes.flatMap((key) => {
+    const [a, b] = key.split("|").map((id) => nets.find((n) => n.id === id))
+    if (!a || !b || !(allows(state, a.id, b.id) || allows(state, b.id, a.id))) return []
+    const todo = newRoutesHint(state.peers, a.id, b.id, true)
+    return todo ? [{ key, title: describeLink(state, a, b).title, todo }] : []
+  })
   const setLinks = useApiMutation(async (next: Links) => {
     const res = await api<MutationResult>("PUT", "/api/links", next)
     // show it right away: the next click builds on these links, so it must not see the old ones
@@ -40,14 +71,22 @@ export function RoutingPage({ state }: { state: AppState }) {
     const isNew = open && !allows(now, b.id, a.id)
     setLinks.mutate(next, {
       onError: (e) => toast.error(e.message),
-      onSuccess: () =>
+      onSuccess: () => {
+        const key = pairKey(a.id, b.id)
+        const had = loadNotes()
+        const kept = had.filter((k) => k !== key)
+        // only the first way between two networks changes their devices' configs; the reminder goes
+        // when that link is taken back or removed
+        const linked = allows(next, a.id, b.id) || allows(next, b.id, a.id)
+        saveNotes((isNew && !undoing) || (had.includes(key) && linked) ? [...kept, key] : kept)
         toast.success(title, {
           description: [description, isNew && !undoing && newRoutesHint(state.peers, a.id, b.id)]
             .filter(Boolean)
             .join(" "),
           duration: 10000,
           action: undoing ? undefined : { label: "Undo", onClick: () => toggle(a, b, !open, true) },
-        }),
+        })
+      },
     })
   }
   const plan = usePlan()
@@ -104,6 +143,31 @@ export function RoutingPage({ state }: { state: AppState }) {
                 ))}
               </TableBody>
             </Table>
+          )}
+          {reminders.length > 0 && (
+            <div className="mt-4 border-t pt-4">
+              <p className="text-sm font-medium">Devices that still need their new config</p>
+              <p className="text-sm text-muted-foreground">
+                The server applies a link at once, but a device only learns the other network's addresses from its
+                config. Until it has the new one, traffic across the link does not get through.
+              </p>
+              <ul className="mt-2 grid gap-2">
+                {reminders.map((r) => (
+                  <li key={r.key} className="flex items-start justify-between gap-3 text-sm">
+                    <span>
+                      <span className="font-medium">{r.title}.</span> {r.todo}
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => saveNotes(loadNotes().filter((k) => k !== r.key))}
+                    >
+                      Done
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
         </CardContent>
       </Card>

@@ -308,15 +308,22 @@ export const provesSession = (e: ConnEvent) => e.kind === "rejected" && e.reason
 /**
  * The fix for a peer whose traffic came from an address outside its allowed ones. Only a private
  * address is a LAN to add; a public one, or one of the VPN's own, means routing on the device.
+ * A public one the peer itself connects from is its own internet traffic, not something to NAT.
  */
 function sourceFix(
   name: string,
   from: string,
   network: Network | undefined,
+  endpoint?: string,
 ): Pick<Problem, "fix" | "action" | "suggest"> & { why: string } {
   const s = sourceKind(from, network)
   switch (s.kind) {
     case "public":
+      if (from === hostOf(endpoint))
+        return {
+          fix: `If this keeps happening, check routing on ${name}: its own internet traffic enters the tunnel`,
+          why: `${from} is the internet address ${name} connects from. Connections that were open through its own internet when its routes changed keep that address; a short burst after changing its config stops by itself.`,
+        }
       return {
         fix: `Turn on NAT (masquerade) for the tunnel on ${name}`,
         why: `${from} is a public address, not a network behind ${name}: the device forwards traffic from elsewhere into the tunnel without NAT.`,
@@ -375,7 +382,7 @@ export function findProblems(
     if (e.peer_id && e.reason === "bad-source" && e.from) {
       const peer = byId.get(e.peer_id)
       const title = peer?.name ?? e.peer ?? host
-      const s = sourceFix(title, e.from, peer && netOf(peer))
+      const s = sourceFix(title, e.from, peer && netOf(peer), e.endpoint)
       source = {
         key: `source:${e.peer_id}`,
         kind: "source",
@@ -562,7 +569,7 @@ export function findProblems(
         else if (lastSign && provesSession(lastSign) && lastSign.from) {
           // dropped LAN traffic does not stop handshakes, so it is not why the peer is quiet: the card
           // stays "gone quiet", and the address is a second thing to fix
-          const s = sourceFix(p.name, lastSign.from, netOf(p))
+          const s = sourceFix(p.name, lastSign.from, netOf(p), lastSign.endpoint)
           out.push({
             ...base,
             action: s.action,

@@ -75,6 +75,12 @@ describe("newRoutesHint", () => {
     expect(newRoutesHint(peers, "a", "b")).toBe("Re-import the config on proxmox.")
   })
 
+  it("names every peer when asked to", () => {
+    const peers = ["a1", "a2", "a3", "a4"].map((n) => peer(n, "split"))
+    expect(newRoutesHint(peers, "a", "b")).toBe("Re-import the config on a1, a2 and 2 more.")
+    expect(newRoutesHint(peers, "a", "b", true)).toBe("Re-import the config on a1, a2, a3 and a4.")
+  })
+
   it("names the peers that need a new route", () => {
     const peers = [
       peer("laptop", "split"),

@@ -200,6 +200,14 @@ describe("findProblems", () => {
       expect(p.fix).toMatch(/NAT/)
     })
 
+    it("does not ask for NAT when the address is the one the peer connects from", () => {
+      const [p] = problems(log(dropped("203.0.113.9")), state(router), status())
+      expect(p.kind).toBe("source")
+      expect(p.action).toBeUndefined()
+      expect(p.fix).not.toMatch(/NAT/)
+      expect(p.cause).toMatch(/internet address Router connects from/)
+    })
+
     it("points at routing for an address of the VPN itself", () => {
       const [p] = problems(log(dropped("10.8.0.5")), state(router), status())
       expect(p.action).toBeUndefined()
