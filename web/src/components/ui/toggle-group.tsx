@@ -20,7 +20,7 @@ function ToggleGroup({
   ...props
 }: React.ComponentProps<typeof ToggleGroupPrimitive.Root> &
   VariantProps<typeof toggleVariants> & {
-    /** Arrow keys pick the next option, as in any radio group, instead of only moving to it. */
+    /** Arrow keys, Home and End pick the next option, as in any radio group, instead of only moving to it. */
     selectOnArrow?: boolean
   }) {
   const field = useFieldGroup()
@@ -35,7 +35,7 @@ function ToggleGroup({
         className,
       )}
       onKeyDown={(e) => {
-        if (!selectOnArrow || !e.key.startsWith("Arrow")) return
+        if (!selectOnArrow || !/^(Arrow|Home$|End$)/.test(e.key)) return
         // Radix moves the focus in a timeout of its own
         const group = e.currentTarget
         setTimeout(() => {

@@ -73,8 +73,11 @@ export const PEER_TEMPLATES: PeerTemplate[] = [
 
 export function defaultNetworkFor(state: AppState, t: PeerTemplate | undefined, fallback?: string): string {
   if (fallback && state.networks.some((n) => n.id === fallback)) return fallback
-  const preferred = t?.prefers && state.networks.find((n) => n.egress === t.prefers)
-  return (preferred || state.networks.find((n) => n.egress === "nat") || state.networks[0])?.id ?? ""
+  const preferred = state.networks.filter((n) => n.egress === t?.prefers)
+  // sites want to reach each other, which a network that isolates its peers does not allow
+  const site =
+    t?.id === "site" ? (preferred.find((n) => !n.isolate) ?? state.networks.find((n) => !n.isolate)) : undefined
+  return (site ?? preferred[0] ?? state.networks.find((n) => n.egress === "nat") ?? state.networks[0])?.id ?? ""
 }
 
 export type NetworkTemplateId = "access" | "bridge" | "custom"

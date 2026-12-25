@@ -37,7 +37,9 @@ function Node({ icon, name, address }: { icon: LucideIcon; name: string; address
     <div className="flex min-w-0 items-center gap-2.5 sm:w-28 sm:flex-col sm:gap-1.5 sm:text-center">
       <Tile icon={icon} />
       <span className="grid min-w-0 sm:w-full">
-        <span className="truncate text-xs font-medium">{name}</span>
+        <span className="line-clamp-2 text-xs font-medium wrap-anywhere" title={name}>
+          {name}
+        </span>
         {address && (
           <span className="font-mono text-[11px] leading-4 wrap-anywhere text-muted-foreground">{address}</span>
         )}
@@ -114,11 +116,11 @@ export function LanDiagram({
   if (lanClosed(state, networkId)) {
     const net = state.networks.find((n) => n.id === networkId)?.name
     return (
-      <div className="flex items-center gap-3 rounded-lg bg-sunk p-3">
+      <div role="status" className="flex items-center gap-3 rounded-lg bg-sunk p-3">
         <Tile icon={ShieldXIcon} className="text-warning-text" />
         <p className="text-xs leading-relaxed">
           <span className="font-medium">Nobody can connect to this LAN yet.</span> “{net}” isolates its peers, and no
-          other network may connect to it. Allow one under Routing → Network links.
+          other network may connect to it. Allow one under Routing → Network links, or choose another network.
         </p>
       </div>
     )
@@ -205,7 +207,7 @@ export function RoutingDiagram({
 }) {
   const through = exit ? `tunnel → VPS → ${exit}` : "tunnel → VPS"
   const way = {
-    own: "its own connection, not the VPN",
+    own: "its own connection",
     vpn: through,
     v6: `IPv6: ${through}. IPv4: its own connection`,
     blocked: "tunnel, but the VPS lets nothing out",
@@ -259,7 +261,12 @@ export function RoutingDiagram({
               ? lines.map((l) => (
                   <span key={l.note}>
                     <span className="font-mono">{shorten(l.list)}</span>
-                    {l.note && <span className={cn(l.dead && "text-warning-text")}> {l.note}</span>}
+                    {l.note && (
+                      <span className={cn(l.dead && "text-warning-text")}>
+                        {l.list.length > 1 ? " · " : " "}
+                        {l.note}
+                      </span>
+                    )}
                   </span>
                 ))
               : "none yet"}

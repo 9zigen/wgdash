@@ -273,7 +273,11 @@ export const usePlan = () => useQuery({ queryKey: ["plan"], queryFn: () => api<P
 /** A mutation that refreshes state afterwards and toasts the result. */
 export function useApiMutation<V = void>(
   fn: (vars: V) => Promise<MutationResult | { ok: boolean }>,
-  opts: { success?: string; onSuccess?: (r: MutationResult) => void } = {},
+  opts: {
+    success?: string
+    /** What is left to do, shown under the message. */ next?: string
+    onSuccess?: (r: MutationResult) => void
+  } = {},
 ) {
   const qc = useQueryClient()
   return useMutation({
@@ -282,7 +286,7 @@ export function useApiMutation<V = void>(
       const res = r as MutationResult
       if (res.apply_errors?.length)
         toast.warning("Saved, but applying to the host failed", { description: res.apply_errors[0] })
-      else if (opts.success) toast.success(opts.success)
+      else if (opts.success) toast.success(opts.success, { description: opts.next || undefined })
       opts.onSuccess?.(res)
     },
     onSettled: () => {

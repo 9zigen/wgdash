@@ -39,8 +39,10 @@ import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { api, type AppState, type Peer, type Routing, useApiMutation, useStatus } from "@/lib/api"
 import { toList } from "@/lib/format"
+import { newLanHint } from "@/lib/links"
 import { defaultNetworkFor, isV6, PEER_TEMPLATES, type PeerTemplate, type PeerTemplateId } from "@/lib/templates"
-import { badPrefixes, isPrefix, lanClosed, traffic } from "@/lib/peer-traffic"
+import { lanClosed, traffic } from "@/lib/peer-traffic"
+import { badPrefixes, isInside, isPrefix } from "@/lib/prefix"
 import { cn } from "@/lib/utils"
 
 // the RouterOS export is only needed when the MikroTik tab opens
@@ -217,7 +219,7 @@ function BadPrefixes({ id, list }: { id: string; list: string[] }) {
 }
 
 /** A mode with a second line that says when to pick it. */
-const choice = "h-auto flex-col gap-0.5 py-2 whitespace-normal"
+const choice = "h-auto flex-col justify-start gap-0.5 py-2 whitespace-normal"
 
 const routingHelp: Record<Routing, string> = {
   full: "Everything goes through the VPN, and websites see the VPN's address. For a phone or laptop on networks you don't trust.",
@@ -285,6 +287,7 @@ function PeerDialog({
       : t?.id === "device" || t?.id === "server"
   const [more, setMore] = React.useState(() => !!opts.lan || !simpleRole(initialTemplate))
   const lanRef = React.useRef<HTMLTextAreaElement>(null)
+  const extraRef = React.useRef<HTMLTextAreaElement>(null)
   // opened to fix a peer's networks: go straight to that field
   React.useEffect(() => {
     if (opts.lan) requestAnimationFrame(() => lanRef.current?.focus())
@@ -321,6 +324,9 @@ function PeerDialog({
   const closed = lanClosed(state, f.network_id)
   // the gateway's own config holds the forwarding and NAT rules, so it has to be exported again
   const reimport = !!peer && lanSubnets.length > 0 && (!peer.routed_subnets.length || peer.site_nat !== f.site_nat)
+  // the other devices only learn about a LAN from a new config of their own
+  const newLans = validLans.filter((lan) => !isInside(lan, peer?.routed_subnets ?? []))
+  const lanHint = newLanHint(state, f.network_id, peer?.id, newLans)
   const exitReady = net?.egress !== "peer" || !!exitPeer?.enabled
   const flow = traffic(state, f.network_id, peer?.id, routing, extra, internetOn && exitReady)
   const wan4 = state.settings.wan_addrs.filter((a) => !isV6(a)).map((a) => a.split("/")[0])
@@ -376,6 +382,7 @@ function PeerDialog({
     },
     {
       success: peer ? (opts.lan?.saved ?? "Peer saved") : "Peer created",
+      next: lanHint,
       onSuccess: (r) => {
         // hand over to the config dialog first, so closing this one knows not to return focus
         if (!peer && r.id) onCreated(r.id)
@@ -391,6 +398,15 @@ function PeerDialog({
     if (!f.name.trim()) {
       setNameErr("Give the peer a name, e.g. the device it runs on.")
       nameRef.current?.focus()
+      return
+    }
+    if (badLans.length) {
+      setMore(true)
+      requestAnimationFrame(() => lanRef.current?.focus())
+      return
+    }
+    if (badExtra.length) {
+      extraRef.current?.focus()
       return
     }
     const pub4 = publicAllowed ? f.public_ipv4 : ""
@@ -469,8 +485,10 @@ function PeerDialog({
         aria-invalid={badLans.length > 0}
         className="min-h-12 font-mono text-xs"
         value={f.routed_subnets}
-        onChange={(e) => set("routed_subnets", e.target.value)}
-        onFocus={() => setTyping("lan")}
+        onChange={(e) => {
+          setTyping("lan")
+          set("routed_subnets", e.target.value)
+        }}
         onBlur={() => setTyping("")}
         placeholder="e.g. 192.168.1.0/24, fd00:1::/64"
       />
@@ -517,9 +535,10 @@ function PeerDialog({
                 : "LAN devices see each visitor's real address. If another device is the LAN's router, it needs a route to the VPN networks through this peer, or replies get lost."}
             </p>
           )}
-          {reimport && (
+          {(reimport || lanHint) && (
             <p role="status" className="text-xs leading-relaxed font-medium">
-              Takes effect after you save and re-import the config on {peer.name}.
+              {reimport && `Takes effect after you save and re-import the config on ${peer.name}. `}
+              {lanHint && `Other devices need the way to this LAN too. ${lanHint}`}
             </p>
           )}
         </div>
@@ -538,22 +557,28 @@ function PeerDialog({
               : routing === "full"
                 ? "Pick another mode."
                 : netHasInternet
-                  ? "Remove the default route from AllowedIPs, or turn on internet via VPN."
-                  : "Remove the default route from AllowedIPs, or use a network with internet."
+                  ? "Remove the default route (0.0.0.0/0 or ::/0) from AllowedIPs, or allow internet via VPN."
+                  : "Remove the default route (0.0.0.0/0 or ::/0) from AllowedIPs, or use a network with internet."
           }`
         : routing === "custom" && flow.internet === "own" && !Object.values(flow.routes).flat().length
           ? "Nothing uses the tunnel yet. List the networks this device should reach."
-          : routingHelp[routing]
+          : routing !== "full" && flow.internet === "vpn"
+            ? "The default route in AllowedIPs sends the internet through the VPN too, like Full tunnel."
+            : routing !== "full" && flow.internet === "v6"
+              ? "The default route in AllowedIPs sends IPv6 internet through the VPN too. IPv4 uses the device's own connection."
+              : routingHelp[routing]
   const lanFirst = template?.id === "home" || template?.id === "site" || !!peer?.routed_subnets.length
 
   const egressText = !netHasInternet
-    ? `The network “${net?.name}” has no internet access.`
+    ? `Network “${net?.name}” offers no internet.${flow.internet === "own" ? " The device uses its own connection." : ""}`
     : isExit
       ? "Other peers in the network use the internet through this one."
       : !internetOn
-        ? "Turned off: the VPS keeps this peer off the internet."
+        ? flow.internet === "own"
+          ? "Uses its own internet, never the VPN's."
+          : "The VPS lets no internet traffic out."
         : flow.internet === "own"
-          ? "This mode leaves internet off the VPN."
+          ? "Allowed, but this mode doesn't use it."
           : net?.egress === "peer"
             ? `Internet leaves through the exit peer ${exitPeer?.name ?? ""}.`
             : `Internet leaves from the VPS (${state.settings.wan_iface || state.settings.wan_detected || "WAN"}).`
@@ -670,7 +695,7 @@ function PeerDialog({
               description={egressText}
               action={
                 <label className="flex h-8 shrink-0 items-center gap-2 text-xs text-muted-foreground max-sm:basis-full max-sm:justify-between max-sm:pl-11">
-                  Internet via VPN
+                  Allow internet via VPN
                   <Switch checked={internetOn} disabled={!netHasInternet || isExit} onCheckedChange={setInternet} />
                 </label>
               }
@@ -689,7 +714,9 @@ function PeerDialog({
                 >
                   <ToggleGroupItem value="full" disabled={fullBlocked} className={choice}>
                     Full tunnel
-                    <span className="text-xs font-normal">Use the VPN's internet</span>
+                    <span className="text-xs font-normal">
+                      {fullBlocked && !isExit ? "Needs internet via VPN" : "Use the VPN's internet"}
+                    </span>
                   </ToggleGroupItem>
                   <ToggleGroupItem value="split" className={choice}>
                     Split tunnel
@@ -722,13 +749,16 @@ function PeerDialog({
               {/* stays in place for full tunnel, so the form does not jump under the pointer */}
               <Field label={routing === "split" ? "Extra AllowedIPs (optional)" : "AllowedIPs"}>
                 <Textarea
+                  ref={extraRef}
                   className={cn("min-h-12 font-mono text-xs", routing === "full" && "text-muted-foreground")}
                   value={routing === "full" ? "0.0.0.0/0, ::/0" : f.client_allowed_ips}
                   readOnly={routing === "full"}
                   aria-describedby={badExtra.length ? "peer-extra-error" : undefined}
                   aria-invalid={badExtra.length > 0}
-                  onChange={(e) => set("client_allowed_ips", e.target.value)}
-                  onFocus={() => setTyping("extra")}
+                  onChange={(e) => {
+                    setTyping("extra")
+                    set("client_allowed_ips", e.target.value)
+                  }}
                   onBlur={() => setTyping("")}
                   placeholder="e.g. 192.168.50.0/24, 10.0.0.0/8"
                 />

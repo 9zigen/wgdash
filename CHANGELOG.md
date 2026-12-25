@@ -3,6 +3,16 @@
 Release notes for wgdash. The dashboard shows a new version's section before you update, and the
 running version's section afterward.
 
+## v0.1.31
+
+- **Adding a LAN names the devices that need a new config.** The gateway was the only one mentioned before, so other peers could end up without a way to the LAN. The peer form and the message after saving now list them.
+- **The peer form no longer suggests a device is offline when it isn't.** A peer without internet through the VPN still uses its own connection, and the form says so. The switch is now called **Allow internet via VPN**.
+- Keyboard focus no longer ends up behind the Save bar in long dialogs.
+- The text under Split and Custom says so when a default route in AllowedIPs sends the internet through the VPN.
+- A new Site starts in a network that doesn't isolate its peers, if there is one.
+- Saving with an invalid network takes you to the field that needs fixing.
+- Smaller things: a larger click area for the Close button in dialogs, long peer names on two lines in the diagrams, and mode buttons that stay in place on phones.
+
 ## v0.1.30
 
 - **The peer form shows what each mode does.** **Internet & routing** and **LAN behind this peer** have small diagrams with your own peers and networks: what goes through the tunnel, whose address a LAN device sees, and where its reply goes. Each mode also says when to pick it.

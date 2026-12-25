@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { allows, describeLink, type Links, newRoutesHint, setWay } from "@/lib/links"
+import { allows, describeLink, type Links, newLanHint, newRoutesHint, setWay } from "@/lib/links"
 
 const none: Links = { links: [], one_way: [] }
 /** [a to b, b to a] */
@@ -91,5 +91,53 @@ describe("newRoutesHint", () => {
   it("keeps a long list short", () => {
     const peers = ["p1", "p2", "p3", "p4", "p5"].map((n) => peer(n, "split"))
     expect(newRoutesHint(peers, "a", "b")).toBe("Re-import the config on p1, p2 and 3 more.")
+  })
+})
+
+describe("newLanHint", () => {
+  const peer = (
+    id: string,
+    network_id: string,
+    effective_routing: "full" | "split" | "custom",
+    ips: string[] = [],
+  ) => ({
+    id,
+    name: id,
+    network_id,
+    enabled: true,
+    effective_routing,
+    client_allowed_ips: ips,
+    routed_subnets: [] as string[],
+    site_nat: true,
+  })
+  const state = (isolate = false, one_way: [string, string][] = [["main", "sites"]]) => ({
+    links: [],
+    one_way,
+    networks: [
+      { id: "main", isolate: false },
+      { id: "sites", isolate },
+    ],
+    peers: [
+      peer("pve", "sites", "split"),
+      peer("office", "sites", "split"),
+      peer("laptop", "main", "split"),
+      peer("phone", "main", "full"),
+      peer("nas", "main", "custom", ["10.8.0.0/24"]),
+      peer("tv", "main", "custom", ["192.168.0.0/16"]),
+    ],
+  })
+  const lan = ["192.168.21.0/24"]
+
+  it("names the devices that don't know the way yet", () => {
+    expect(newLanHint(state(), "sites", "pve", lan)).toBe(
+      "Re-import the config on office and laptop. Add 192.168.21.0/24 to the custom routes of nas.",
+    )
+  })
+  it("leaves out isolated neighbours and networks without a link", () => {
+    expect(newLanHint(state(true), "sites", "pve", lan)).not.toContain("office")
+    expect(newLanHint(state(true, []), "sites", "pve", lan)).toBe("")
+  })
+  it("says nothing when no network was added", () => {
+    expect(newLanHint(state(), "sites", "pve", [])).toBe("")
   })
 })
