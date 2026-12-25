@@ -508,8 +508,9 @@ func checkText(s, field string, max int) error {
 }
 
 func isHost(s string) bool {
-	if _, err := netip.ParseAddr(s); err == nil {
-		return true
+	if a, err := netip.ParseAddr(s); err == nil {
+		// a zone (fe80::1%eth0) may hold any text, line breaks included, and ends up in configs and scripts
+		return a.Zone() == ""
 	}
 	return len(s) <= 253 && hostRE.MatchString(s)
 }

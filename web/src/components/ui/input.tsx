@@ -17,6 +17,7 @@ function Input({ className, type, ...props }: React.ComponentProps<"input">) {
         className,
       )}
       {...props}
+      aria-describedby={props["aria-describedby"] ?? field["aria-describedby"]}
     />
   )
 }

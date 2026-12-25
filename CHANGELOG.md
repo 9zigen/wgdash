@@ -3,6 +3,17 @@
 Release notes for wgdash. The dashboard shows a new version's section before you update, and the
 running version's section afterward.
 
+## v0.1.33
+
+- **Set up a Linux machine with one script.** A peer's config window has a new **Linux** tab, for a server, a gateway such as Proxmox, or a desktop. The script installs WireGuard, starts the tunnel now and at every boot, and checks that it connects. After a change to the peer, run the new script to update the same tunnel.
+- An update that does not start or cannot reach the VPS puts the old config back, even if your SSH session drops halfway. The script does not replace a config that belongs to something else, and there is a script to undo it.
+- **Routing keeps a reminder of devices that need their new config** after you link two networks, until you mark it done.
+- The config window gives advice for the tab you are on, remembers that tab for each peer, and has a "Not connecting?" checklist for scripts.
+- Copy buttons work when the dashboard is opened over plain HTTP through the VPN.
+- IPv6 addresses with a zone (`fe80::1%eth0`) are refused as endpoint or DNS server, because the text after `%` could add lines to configs. If you have one saved, wgdash asks you to correct it the next time you save.
+- Gateway configs clean up all their firewall rules when the tunnel stops, even if one of them is already gone.
+- The Activity tab explains traffic from a peer's own internet address, which is usually a short burst after its config changed.
+
 ## v0.1.32
 
 - **Moving a peer to another network warns you first.** The peer gets a new address and goes offline until it has its new config, so the form says so and opens that config after saving.

@@ -45,10 +45,12 @@ import { lanClosed, traffic } from "@/lib/peer-traffic"
 import { badPrefixes, isInside, isPrefix, isPublic } from "@/lib/prefix"
 import { cn } from "@/lib/utils"
 
-// the RouterOS export is only needed when the MikroTik tab opens
+// the setup scripts are only needed when their tab opens
 const MikroTikExport = React.lazy(() =>
   import("@/components/mikrotik-export").then((m) => ({ default: m.MikroTikExport })),
 )
+
+const LinuxSetup = React.lazy(() => import("@/components/linux-setup").then((m) => ({ default: m.LinuxSetup })))
 
 // ----------------------------------------------------------------------------- context
 
@@ -996,14 +998,53 @@ function PeerDialog({
  */
 // After this long without a first handshake, the line opens a short checklist of the usual causes.
 const STUCK_AFTER_MS = 45_000
+// A script still has to get to the machine and install packages, so its time starts when it is
+// copied or downloaded, and is longer.
+const SCRIPT_STUCK_AFTER_MS = 4 * 60_000
+
+/** What to do on the device, for the way of setting it up that is on screen. */
+const DEVICE_HELP: Record<string, { start: string; check: React.ReactNode }> = {
+  conf: {
+    start: "Import the config on the device and switch the tunnel on.",
+    check: "The tunnel is switched on in the WireGuard app, and the device's clock is correct.",
+  },
+  linux: {
+    start: "Run the script on the Linux machine.",
+    check: (
+      <>
+        The script finished without an error, and the machine's clock is correct. There, <Mono>sudo wg show</Mono> lists
+        the tunnel, and <Mono>sudo journalctl -u 'wg-quick@*'</Mono> says why it did not start.
+      </>
+    ),
+  },
+  mikrotik: {
+    start: "Run the script on the router.",
+    check: (
+      <>
+        The script ran without an error, and the router's clock is correct. There,{" "}
+        <Mono>/interface wireguard peers print detail</Mono> shows the last handshake.
+      </>
+    ),
+  },
+}
+
+function Mono({ children }: { children: React.ReactNode }) {
+  return <span className="font-mono wrap-anywhere text-foreground">{children}</span>
+}
 
 function ConnectionLine({
   peer,
+  setup,
+  taken,
   host,
   port,
   onDone,
 }: {
   peer: Peer
+  /** the open tab: how this device is being set up */
+  setup: string
+  /** when the setup script was last copied or downloaded */
+  taken: number
   host?: string
   port?: number
   onDone: () => void
@@ -1012,12 +1053,14 @@ function ConnectionLine({
   const st = peerState(peer, status)
   const s = status?.peers[peer.public_key]
   const waiting = peer.enabled && !s?.handshake
+  const script = setup !== "conf"
   const [stuck, setStuck] = React.useState(false)
   React.useEffect(() => {
     if (!waiting) return setStuck(false)
-    const t = setTimeout(() => setStuck(true), STUCK_AFTER_MS)
+    if (script && !taken) return
+    const t = setTimeout(() => setStuck(true), script ? SCRIPT_STUCK_AFTER_MS : STUCK_AFTER_MS)
     return () => clearTimeout(t)
-  }, [waiting])
+  }, [waiting, script, taken])
   const endpoint = host && port ? `${host}:${port}` : undefined
   return (
     <div
@@ -1060,11 +1103,16 @@ function ConnectionLine({
           {status && waiting
             ? stuck
               ? "Check these, in order:"
-              : "Import the config on the device and switch the tunnel on."
+              : DEVICE_HELP[setup].start
             : s?.handshake
               ? `${seenText(peer, status)}${s.endpoint ? ` from ${s.endpoint}` : ""}`
               : null}
         </span>
+        {status && waiting && !stuck && script && (
+          <button type="button" className="ml-auto link text-xs" onClick={() => setStuck(true)}>
+            Not connecting?
+          </button>
+        )}
         {st.tone === "on" && (
           <Button size="sm" className="ml-auto h-7" onClick={onDone}>
             Done
@@ -1073,6 +1121,8 @@ function ConnectionLine({
       </div>
       {status && waiting && stuck && (
         <ol className="ml-5 list-decimal space-y-1 pb-1 text-xs text-muted-foreground marker:text-muted-foreground">
+          {/* a script that failed says why, so look there before the network */}
+          {script && <li>{DEVICE_HELP[setup].check}</li>}
           <li>
             The device can reach{" "}
             {endpoint ? <span className="font-mono text-foreground">{endpoint}</span> : "the server's public endpoint"}{" "}
@@ -1082,7 +1132,7 @@ function ConnectionLine({
             <span className="font-mono text-foreground">udp/{port ?? "<port>"}</span> is open in your provider's
             firewall or security group, not only on the host.
           </li>
-          <li>The tunnel is switched on in the WireGuard app, and the device's clock is correct.</li>
+          {!script && <li>{DEVICE_HELP[setup].check}</li>}
           <li>
             Still stuck?{" "}
             <a
@@ -1100,6 +1150,14 @@ function ConnectionLine({
   )
 }
 
+function readStored(key: string) {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
 function ConfigDialog({
   peer,
   note,
@@ -1112,8 +1170,14 @@ function ConfigDialog({
   onClose: () => void
 }) {
   const [conf, setConf] = React.useState<string | null>(null)
+  const [taken, setTaken] = React.useState(0)
   const router = !!peer && (peer.routed_subnets.length > 0 || peer.public_prefixes.length > 0 || !!peer.public_ipv4)
-  const [tab, setTab] = React.useState(router ? "mikrotik" : "conf")
+  // the tab used last time for this peer, so a Linux gateway doesn't open on MikroTik every time
+  const tabKey = `wgdash-config-tab-${peer?.id}`
+  const [tab, setTab] = React.useState(() => {
+    const saved = readStored(tabKey)
+    return saved && ["conf", "linux", "mikrotik"].includes(saved) ? saved : router ? "mikrotik" : "conf"
+  })
   React.useEffect(() => {
     if (peer) api<string>("GET", `/api/peers/${peer.id}/config`).then(setConf, (e) => toast.error(e.message))
   }, [peer])
@@ -1127,11 +1191,13 @@ function ConfigDialog({
             {/* follows the open tab, so the line above the MikroTik options talks about the router */}
             {tab === "mikrotik"
               ? "Set up a MikroTik router: choose how it should use the tunnel, then run the RouterOS script."
-              : router
-                ? "A standard WireGuard config for the router or any other WireGuard client."
-                : peer.has_private_key
-                  ? "Scan with the WireGuard app, or download the config file."
-                  : "Import into the device's WireGuard client."}
+              : tab === "linux"
+                ? "Set up a Linux machine with one script: a server, a gateway such as Proxmox, or a desktop."
+                : router
+                  ? "A standard WireGuard config for the router or any other WireGuard client."
+                  : peer.has_private_key
+                    ? "Scan with the WireGuard app, or download the config file."
+                    : "Import into the device's WireGuard client."}
           </DialogDescription>
         </DialogHeader>
         {state && !state.settings.endpoint && (
@@ -1157,11 +1223,13 @@ function ConfigDialog({
         {note && <p className="rounded-lg bg-sunk px-3 py-2 text-sm">{note}</p>}
         <ConnectionLine
           peer={peer}
+          setup={tab}
+          taken={taken}
           host={state?.settings.endpoint}
           port={state?.networks.find((n) => n.id === peer.network_id)?.port}
           onDone={onClose}
         />
-        {!peer.has_private_key && (
+        {!peer.has_private_key && tab !== "linux" && (
           <Alert variant="warning">
             <AlertDescription>
               This peer brought its own key – replace the private key placeholder with the device's private key.
@@ -1184,9 +1252,20 @@ function ConfigDialog({
             ))}
           </div>
         )}
-        <Tabs value={tab} onValueChange={setTab}>
+        <Tabs
+          value={tab}
+          onValueChange={(t) => {
+            setTab(t)
+            try {
+              localStorage.setItem(tabKey, t)
+            } catch {
+              // private mode or a full store: the tab just isn't remembered
+            }
+          }}
+        >
           <TabsList>
             <TabsTrigger value="conf">WireGuard config</TabsTrigger>
+            <TabsTrigger value="linux">Linux</TabsTrigger>
             <TabsTrigger value="mikrotik">MikroTik</TabsTrigger>
           </TabsList>
           <TabsContent value="conf" className="grid gap-4 pt-2">
@@ -1195,15 +1274,16 @@ function ConfigDialog({
                 <div className="mx-auto rounded-xl bg-white p-3">
                   <QrCode value={conf} />
                 </div>
-                <CodeBlock text={conf} className="max-h-64 sm:max-h-80" />
+                <CodeBlock text={conf} label="WireGuard config" className="max-h-64 sm:max-h-80" />
               </div>
             ) : (
-              <CodeBlock text={conf ?? "Loading…"} className="max-h-80" />
+              <CodeBlock text={conf ?? "Loading…"} label="WireGuard config" className="max-h-80" />
             )}
             {router && (
               <p className="text-xs text-muted-foreground">
-                Includes <span className="font-mono">PostUp</span> forwarding rules for Linux/wg-quick. On OpenWrt,
-                route all traffic through the interface and delegate the public IPv6 prefix to the LAN.
+                Includes <span className="font-mono">PostUp</span> forwarding rules for wg-quick; the Linux tab sets it
+                all up for you. On OpenWrt, route all traffic through the interface and delegate the public IPv6 prefix
+                to the LAN.
               </p>
             )}
             <div className="flex justify-end gap-2">
@@ -1215,9 +1295,24 @@ function ConfigDialog({
               </Button>
             </div>
           </TabsContent>
+          <TabsContent value="linux" className="pt-2">
+            <React.Suspense fallback={<p className="py-6 text-sm text-muted-foreground">Loading…</p>}>
+              {state && !state.settings.endpoint ? (
+                <p className="py-2 text-sm text-muted-foreground">
+                  The setup script appears here once the public endpoint is set.
+                </p>
+              ) : (
+                <LinuxSetup peer={peer} onTaken={() => setTaken(Date.now())} />
+              )}
+            </React.Suspense>
+          </TabsContent>
           <TabsContent value="mikrotik" className="pt-2">
             <React.Suspense fallback={<p className="py-6 text-sm text-muted-foreground">Loading…</p>}>
-              <MikroTikExport peer={peer} networkCidr={state?.networks.find((n) => n.id === peer.network_id)?.cidr} />
+              <MikroTikExport
+                peer={peer}
+                onTaken={() => setTaken(Date.now())}
+                networkCidr={state?.networks.find((n) => n.id === peer.network_id)?.cidr}
+              />
             </React.Suspense>
           </TabsContent>
         </Tabs>

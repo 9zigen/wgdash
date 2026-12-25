@@ -2,18 +2,17 @@ import * as React from "react"
 import {
   Building2Icon,
   CheckIcon,
-  ChevronDownIcon,
   DownloadIcon,
   FlaskConicalIcon,
   GlobeIcon,
   HouseIcon,
   RouterIcon,
   ShieldAlertIcon,
-  Undo2Icon,
   type LucideIcon,
 } from "lucide-react"
 
 import { Field, SwitchRow } from "@/components/field"
+import { Cmd, download, Step, UndoScript, Updated } from "@/components/setup-parts"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { CopyButton } from "@/components/ui/copy-button"
@@ -44,29 +43,6 @@ const MODES: { id: Mode; title: string; sub: string; icon: LucideIcon }[] = [
   { id: "site", title: "Site", sub: "LAN to LAN, internet untouched", icon: Building2Icon },
 ]
 
-/** A command or file name inside running text. */
-function Cmd({ children }: { children: React.ReactNode }) {
-  return <code className="rounded bg-chip px-1 py-px font-mono text-[0.95em] text-foreground">{children}</code>
-}
-
-function Step({ n, children }: { n: number; children: React.ReactNode }) {
-  return (
-    <li className="flex gap-2.5">
-      <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-chip text-[11px] font-medium text-foreground/70">
-        {n}
-      </span>
-      <span className="min-w-0 leading-5">{children}</span>
-    </li>
-  )
-}
-
-function download(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }))
-  const a = Object.assign(document.createElement("a"), { href: url, download: name })
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
-
 // The script options are remembered per peer in this browser, so coming back to regenerate the
 // script starts from what was used last time instead of the defaults.
 function loadSaved(key: string): Record<string, unknown> {
@@ -78,7 +54,16 @@ function loadSaved(key: string): Record<string, unknown> {
   }
 }
 
-export function MikroTikExport({ peer, networkCidr }: { peer: Peer; networkCidr?: string }) {
+export function MikroTikExport({
+  peer,
+  networkCidr,
+  onTaken,
+}: {
+  peer: Peer
+  networkCidr?: string
+  /** the script was copied or downloaded, so it will run soon */
+  onTaken: () => void
+}) {
   const storeKey = `wgdash-mikrotik-${peer.id}`
   const routed4 = peer.routed_subnets.filter((s) => !isV6(s))
   // a peer without public addresses is a site: its router only needs the LAN-to-LAN part
@@ -317,23 +302,22 @@ export function MikroTikExport({ peer, networkCidr }: { peer: Peer; networkCidr?
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="flex items-center gap-2 text-sm font-medium">
                 RouterOS 7 script
-                {fresh > 0 && (
-                  <span
-                    key={fresh}
-                    className="inline-flex items-center gap-1 text-xs font-normal text-success-text motion-safe:animate-out motion-safe:delay-[1500ms] motion-safe:duration-700 motion-safe:fill-mode-forwards motion-safe:fade-out"
-                  >
-                    <CheckIcon className="size-3.5" /> updated
-                  </span>
-                )}
+                <Updated count={fresh} />
               </span>
               <div className="flex gap-2">
-                <CopyButton size="sm" variant="outline" text={out.script} />
-                <Button size="sm" onClick={() => download(file, out.script)}>
-                  <DownloadIcon /> {file}
+                <CopyButton size="sm" variant="outline" text={out.script} onCopied={onTaken} />
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    download(file, out.script)
+                    onTaken()
+                  }}
+                >
+                  <DownloadIcon /> Download
                 </Button>
               </div>
             </div>
-            <CodeBlock text={out.script} className="max-h-72 text-[11px]" />
+            <CodeBlock text={out.script} label="RouterOS script" className="max-h-72" />
           </div>
 
           <div className="grid gap-2">
@@ -369,26 +353,7 @@ export function MikroTikExport({ peer, networkCidr }: { peer: Peer; networkCidr?
             </ol>
           </div>
 
-          <details className="group rounded-xl bg-sunk">
-            <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl p-3 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-              <Undo2Icon className="size-4" /> Undo script
-              <span className="font-normal text-muted-foreground">removes only what this script added</span>
-              <ChevronDownIcon className="ml-auto size-4 text-muted-foreground transition-transform group-open:rotate-180" />
-            </summary>
-            <div className="grid gap-2 px-3 pb-3">
-              <CodeBlock text={out.removal} className="max-h-48 text-[11px]" />
-              <div className="flex gap-2">
-                <CopyButton size="sm" variant="outline" text={out.removal} />
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => download(`wgdash-${o.iface}-remove.rsc`, out.removal)}
-                >
-                  <DownloadIcon /> Download
-                </Button>
-              </div>
-            </div>
-          </details>
+          <UndoScript script={out.removal} file={`wgdash-${o.iface}-remove.rsc`} />
 
           <Alert>
             <ShieldAlertIcon />

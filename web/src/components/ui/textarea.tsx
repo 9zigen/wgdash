@@ -14,6 +14,7 @@ function Textarea({ className, ...props }: React.ComponentProps<"textarea">) {
         className,
       )}
       {...props}
+      aria-describedby={props["aria-describedby"] ?? field["aria-describedby"]}
     />
   )
 }

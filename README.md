@@ -28,7 +28,7 @@ wgdash turns a VPS into a self-hosted WireGuard server with a web dashboard and 
 - Gives peers public addresses. It forwards the VPS's public IPv4 1:1 to a peer and routes public IPv6 prefixes to it without NAT.
 - Denies inbound traffic by default. The internet reaches only the peers you gave a public address.
 - Sets client routing per peer: full tunnel, split tunnel (AllowedIPs computed from what the peer can reach), or custom. Internet access can be switched off for a single peer.
-- Shows live handshakes, transfer and throughput in the dashboard, with QR codes and `.conf` downloads, bring-your-own public keys, key rotation, a MikroTik RouterOS export, light and dark themes, and a preview of every command and firewall rule it applies.
+- Shows live handshakes, transfer and throughput in the dashboard, with QR codes and `.conf` downloads, bring-your-own public keys, key rotation, setup scripts for Linux and MikroTik RouterOS, light and dark themes, and a preview of every command and firewall rule it applies.
 - Keeps a connection log of peers connecting, changing address and going quiet, and optionally the handshakes the server refused (unknown keys, wrong server keys, scanners).
 - Protects sign-in with two-factor codes, passkeys, an allowlist of networks, built-in HTTPS and a sign-in log.
 
@@ -97,7 +97,7 @@ The tunnel keeps working whatever you configure later, so it is always a way bac
 
 ### 3. Add your first peer
 
-Click **Add peer**, pick what you are connecting (a device, a home router, a site, a server), give it a name and save. On a phone, scan the QR code with the WireGuard app. For anything else, download the `.conf` file, or use the MikroTik tab to get a RouterOS script.
+Click **Add peer**, pick what you are connecting (a device, a home router, a site, a server), give it a name and save. On a phone, scan the QR code with the WireGuard app. On a Linux machine, use the **Linux** tab: it gives you one script that installs WireGuard, starts the tunnel now and at boot, and checks that it connects. The **MikroTik** tab gives you a RouterOS script. For anything else, download the `.conf` file.
 
 ![Role picker](docs/roles.png)
 
@@ -135,7 +135,7 @@ Export the router's configuration first (`/export file=before-wgdash`) and start
 
 ### 2. Bridge two or more LANs without internet
 
-Use a network with egress *none*. Each site advertises its LAN subnet. Pick **Routed** for a site that is its LAN's router (no NAT, real addresses on both sides); keep **Masquerade (NAT)**, the default, for any other device. The other sites get those subnets in their split-tunnel AllowedIPs. Nothing in the network can reach the internet. On a MikroTik, use the **Site** mode of the MikroTik tab. On Linux, the generated config already contains the forwarding rules.
+Use a network with egress *none*. Each site advertises its LAN subnet. Pick **Routed** for a site that is its LAN's router (no NAT, real addresses on both sides); keep **Masquerade (NAT)**, the default, for any other device. The other sites get those subnets in their split-tunnel AllowedIPs. Nothing in the network can reach the internet. On a MikroTik, use the **Site** mode of the MikroTik tab. On Linux, use the script from the **Linux** tab; it includes the forwarding rules.
 
 ### 3. Both at once
 
@@ -303,6 +303,8 @@ Set these in `/etc/default/wgdash` and restart the service.
 
 **Peers never connect.** Check that the network's UDP port is open in your provider's firewall, and that the endpoint under **Settings** is an address clients can actually reach.
 
+**The Linux setup script doesn't connect.** `sudo wg show` lists the tunnel and its last handshake; `sudo journalctl -u 'wg-quick@*' -n 30` says why it did not start. If it is up without a handshake, the machine can't reach the endpoint over UDP, or its clock is wrong. *Already set up in …* means this peer runs under another interface name on that machine: use that name in the **Linux** tab. If the script stops because of `resolvconf`, turn off **Use the VPN's DNS**.
+
 **A client can't connect and you don't know why.** Turn on **Activity → Log settings → Log refused handshakes**, try again, then open the Activity tab: a card at the top names each open problem (an old config, a deleted peer still trying, a misconfigured client, a peer gone quiet) with what to do, and searching for the peer shows the same diagnosis. Each refusal from an unknown client is marked as coming from a peer's address, as a misconfigured WireGuard client, or as a scan, which you can ignore. A refusal for an *unknown key* means the client's key isn't a peer here: re-import its config, or check you didn't delete and recreate the peer. A *wrong server key* means the client's config names a different server public key. Traffic *from an address it may not use* means the peer's allowed addresses are missing a subnet, typically a LAN behind a router. Packets from an `fe80::` address are the device's own IPv6 housekeeping and harmless; to stop them, turn off IPv6 on its WireGuard interface. Logging refusals needs a kernel with dynamic debug (`CONFIG_DYNAMIC_DEBUG`), which standard Debian and Ubuntu kernels have.
 
 ![Activity tab](docs/activity.png)
@@ -352,7 +354,7 @@ The backend is Go 1.26 with the standard library (`net/http` routing) plus `gola
 ```
 cmd/wgdash/          CLI entry point, listeners and certificates
 internal/store/      state model, validation, persistence, key generation
-internal/render/     pure functions: wg configs, client configs, nftables, ip routes/rules, MikroTik script
+internal/render/     pure functions: wg configs, client configs, nftables, ip routes/rules, MikroTik and Linux setup scripts
 internal/system/     applies the plan to the host, reads `wg show` status, inspects the host on first install
 internal/api/        HTTP API, sessions, access control, embedded SPA serving
 internal/auth/       TOTP, recovery codes and passkey (WebAuthn) verification

@@ -77,6 +77,9 @@ func TestAPIFlow(t *testing.T) {
 	if _, _, conf := c.do("GET", "/api/peers/"+pid+"/config", "", false); !strings.Contains(conf, "[Interface]") {
 		t.Fatalf("config = %s", conf)
 	}
+	if code, r, _ := c.do("POST", "/api/peers/"+pid+"/linux", `{"iface":"no spaces"}`, true); code != 400 || !strings.Contains(r["detail"].(string), "interface name") {
+		t.Fatalf("linux script with a bad name: %d %v", code, r)
+	}
 	code, r, _ = c.do("POST", "/api/peers", `{"name":"bad","network_id":"`+nid+`","routing":"custom"}`, true)
 	if code != 400 || !strings.Contains(r["detail"].(string), "custom") {
 		t.Fatalf("validation: %d %v", code, r)

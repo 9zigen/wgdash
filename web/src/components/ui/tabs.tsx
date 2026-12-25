@@ -86,10 +86,12 @@ function TabsTrigger({ className, ...props }: React.ComponentProps<typeof TabsPr
   )
 }
 
+// Every panel here has its own controls to tab to, so the panel itself is not a stop on the way.
 function TabsContent({ className, ...props }: React.ComponentProps<typeof TabsPrimitive.Content>) {
   return (
     <TabsPrimitive.Content
       data-slot="tabs-content"
+      tabIndex={-1}
       className={cn(
         "flex-1 outline-none data-[state=active]:animate-in data-[state=active]:duration-300 data-[state=active]:ease-out data-[state=active]:fade-in-0 data-[state=active]:slide-in-from-bottom-1",
         className,

@@ -524,6 +524,26 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, 200, map[string]string{"script": script, "removal": removal})
 	}))
 
+	mux.HandleFunc("POST /api/peers/{id}/linux", s.auth(func(w http.ResponseWriter, r *http.Request) {
+		var o render.LinuxOpts
+		if !decode(w, r, &o) {
+			return
+		}
+		st := s.Store.Snapshot()
+		p := st.Peer(r.PathValue("id"))
+		if p == nil {
+			writeErr(w, store.ErrNotFound)
+			return
+		}
+		script, removal, err := render.LinuxScripts(st, p, s.Sys.Env(st), o)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, map[string]string{"script": script, "removal": removal})
+	}))
+
 	// settings
 	mux.HandleFunc("PUT /api/settings", s.auth(func(w http.ResponseWriter, r *http.Request) {
 		var in store.SettingsInput

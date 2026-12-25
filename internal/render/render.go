@@ -229,6 +229,24 @@ func natSources(st *store.State, p *store.Peer) []string {
 }
 
 func ClientConf(st *store.State, p *store.Peer, env Env) string {
+	return clientConf(st, p, env, confOpts{})
+}
+
+type confOpts struct {
+	noDNS   bool   // leave out the DNS server
+	keyFile string // read the private key from this file instead of having it in the config
+}
+
+// confAddress is the config line with the peer's own addresses.
+func confAddress(p *store.Peer) string {
+	addrs := p.Address + "/32"
+	if p.Address6 != "" {
+		addrs += ", " + p.Address6 + "/128"
+	}
+	return "Address = " + addrs
+}
+
+func clientConf(st *store.State, p *store.Peer, env Env, o confOpts) string {
 	n := st.Network(p.NetworkID)
 	s := st.Settings
 	endpoint := s.Endpoint
@@ -237,10 +255,6 @@ func ClientConf(st *store.State, p *store.Peer, env Env) string {
 	}
 	if a, err := netip.ParseAddr(endpoint); err == nil && a.Is6() {
 		endpoint = "[" + endpoint + "]"
-	}
-	addrs := []string{p.Address + "/32"}
-	if p.Address6 != "" {
-		addrs = append(addrs, p.Address6+"/128")
 	}
 	dns := firstNonEmpty(p.DNS, n.DNS, s.DefaultDNS)
 	priv := p.PrivateKey
@@ -261,8 +275,14 @@ func ClientConf(st *store.State, p *store.Peer, env Env) string {
 	for _, pp := range p.PublicPrefixes {
 		fmt.Fprintf(&b, "# Public prefix %s is routed to this peer without NAT – assign it to your LAN.\n", pp)
 	}
-	fmt.Fprintf(&b, "[Interface]\nPrivateKey = %s\nAddress = %s\n", priv, strings.Join(addrs, ", "))
-	if dns != "" {
+	b.WriteString("[Interface]\n")
+	if o.keyFile != "" {
+		fmt.Fprintf(&b, "PostUp = wg set %%i private-key %s\n", o.keyFile)
+	} else {
+		fmt.Fprintf(&b, "PrivateKey = %s\n", priv)
+	}
+	b.WriteString(confAddress(p) + "\n")
+	if dns != "" && !o.noDNS {
 		fmt.Fprintf(&b, "DNS = %s\n", dns)
 	}
 	fmt.Fprintf(&b, "MTU = %d\n", mtu)
@@ -271,22 +291,23 @@ func ClientConf(st *store.State, p *store.Peer, env Env) string {
 	if exit || len(p.RoutedSubnets) > 0 || len(p.PublicPrefixes) > 0 {
 		// Linux peers running wg-quick: forward (and optionally NAT) traffic from the tunnel.
 		b.WriteString("# This peer forwards traffic for the VPN (exit node / site gateway).\n")
+		// PostDown: a firewall reload may have removed a rule already, and the others still have to go
 		b.WriteString("PostUp = sysctl -qw net.ipv4.ip_forward=1\n")
 		if len(p.PublicPrefixes) > 0 || n.CIDR6 != "" {
 			b.WriteString("PostUp = sysctl -qw net.ipv6.conf.all.forwarding=1\n")
 		}
 		b.WriteString("PostUp = iptables -I FORWARD -i %i -j ACCEPT; iptables -I FORWARD -o %i -j ACCEPT\n")
-		b.WriteString("PostDown = iptables -D FORWARD -i %i -j ACCEPT; iptables -D FORWARD -o %i -j ACCEPT\n")
+		b.WriteString("PostDown = iptables -D FORWARD -i %i -j ACCEPT || true; iptables -D FORWARD -o %i -j ACCEPT || true\n")
 		if len(p.PublicPrefixes) > 0 {
 			b.WriteString("PostUp = ip6tables -I FORWARD -i %i -j ACCEPT; ip6tables -I FORWARD -o %i -j ACCEPT\n")
-			b.WriteString("PostDown = ip6tables -D FORWARD -i %i -j ACCEPT; ip6tables -D FORWARD -o %i -j ACCEPT\n")
+			b.WriteString("PostDown = ip6tables -D FORWARD -i %i -j ACCEPT || true; ip6tables -D FORWARD -o %i -j ACCEPT || true\n")
 		}
 		if exit || (len(p.RoutedSubnets) > 0 && p.SiteNAT) {
 			v4, v6 := split46(natSources(st, p))
 			masquerade := func(cmd string, sources []string) {
 				for _, src := range sources {
 					fmt.Fprintf(&b, "PostUp = %s -t nat -A POSTROUTING -s %s ! -o %%i -j MASQUERADE\n", cmd, src)
-					fmt.Fprintf(&b, "PostDown = %s -t nat -D POSTROUTING -s %s ! -o %%i -j MASQUERADE\n", cmd, src)
+					fmt.Fprintf(&b, "PostDown = %s -t nat -D POSTROUTING -s %s ! -o %%i -j MASQUERADE || true\n", cmd, src)
 				}
 			}
 			masquerade("iptables", v4)

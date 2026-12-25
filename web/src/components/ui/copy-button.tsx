@@ -3,6 +3,7 @@ import { CheckIcon, CopyIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
+import { copyText } from "@/lib/copy"
 import { cn } from "@/lib/utils"
 
 /**
@@ -13,9 +14,10 @@ import { cn } from "@/lib/utils"
 function CopyButton({
   text,
   label = "Copy",
+  onCopied,
   className,
   ...props
-}: { text: string | (() => string | undefined); label?: string } & Omit<
+}: { text: string | (() => string | undefined); label?: string; onCopied?: () => void } & Omit<
   React.ComponentProps<typeof Button>,
   "onClick" | "children"
 >) {
@@ -27,17 +29,17 @@ function CopyButton({
     <Button
       type="button"
       className={cn(done && "text-success-text hover:text-success-text", className)}
-      onClick={() => {
+      onClick={async (e) => {
         const value = typeof text === "function" ? text() : text
         if (!value) return
-        navigator.clipboard.writeText(value).then(
-          () => {
-            setDone(true)
-            clearTimeout(timer.current)
-            timer.current = setTimeout(() => setDone(false), 1600)
-          },
-          () => toast.error("Couldn't copy – select the text and copy it by hand"),
-        )
+        if (!(await copyText(value, e.currentTarget))) {
+          toast.error("Couldn't copy – select the text and copy it by hand")
+          return
+        }
+        setDone(true)
+        onCopied?.()
+        clearTimeout(timer.current)
+        timer.current = setTimeout(() => setDone(false), 1600)
       }}
       {...props}
     >

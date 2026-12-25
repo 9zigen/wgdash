@@ -94,6 +94,13 @@ func TestRejectsUnsafeText(t *testing.T) {
 	if err := s.UpdateSettings(SettingsInput{Endpoint: ptr("vpn.example.com:51820")}); err == nil {
 		t.Fatal("endpoint with a port accepted")
 	}
+	// an IPv6 zone can hold any text, and both of these end up in scripts that run as root
+	if err := s.UpdateSettings(SettingsInput{Endpoint: ptr("fe80::1%$(id)")}); err == nil {
+		t.Error("endpoint with a zone accepted")
+	}
+	if err := s.UpdateSettings(SettingsInput{DefaultDNS: ptr("fe80::1%x\nPostUp = id")}); err == nil {
+		t.Error("DNS server with a zone accepted")
+	}
 	if err := s.UpdateSettings(SettingsInput{Endpoint: ptr("[2001:db8::1]")}); err != nil {
 		t.Fatal(err)
 	}

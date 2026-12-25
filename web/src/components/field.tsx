@@ -13,7 +13,7 @@ const FieldContext = React.createContext<FieldIds | null>(null)
 /** Props a form control spreads under its own, so explicit props still win. */
 export function useFieldControl() {
   const f = React.useContext(FieldContext)
-  return f ? { id: f.id, "aria-describedby": f.hintId } : {}
+  return { id: f?.id, "aria-describedby": f?.hintId }
 }
 
 /** For a group of controls (a ToggleGroup): it is labelled by the Field's label instead. */
