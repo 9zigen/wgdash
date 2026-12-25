@@ -1,9 +1,9 @@
 # wgdash
 
-[![CI](https://github.com/9zigen/wireguard-vps/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/9zigen/wireguard-vps/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/9zigen/wireguard-vps?sort=semver)](https://github.com/9zigen/wireguard-vps/releases/latest)
-[![Go version](https://img.shields.io/github/go-mod/go-version/9zigen/wireguard-vps)](go.mod)
-[![License: MIT](https://img.shields.io/github/license/9zigen/wireguard-vps)](LICENSE)
+[![CI](https://github.com/9zigen/wgdash/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/9zigen/wgdash/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/9zigen/wgdash?sort=semver)](https://github.com/9zigen/wgdash/releases/latest)
+[![Go version](https://img.shields.io/github/go-mod/go-version/9zigen/wgdash)](go.mod)
+[![License: MIT](https://img.shields.io/github/license/9zigen/wgdash)](LICENSE)
 
 wgdash turns a VPS into a self-hosted WireGuard server with a web dashboard and flexible routing between networks. It is a single static Go binary with the dashboard built in. There is no database, no container and no wg-quick.
 
@@ -45,7 +45,7 @@ You need root access to a VPS running Debian, Ubuntu, Fedora or a RHEL-family di
 On the VPS:
 
 ```bash
-curl -fsSL https://github.com/9zigen/wireguard-vps/releases/latest/download/install.sh | sudo bash -s -- --endpoint vpn.example.com
+curl -fsSL https://github.com/9zigen/wgdash/releases/latest/download/install.sh | sudo bash -s -- --endpoint vpn.example.com
 ```
 
 Replace `vpn.example.com` with the hostname or IP address your devices will connect to.
@@ -72,7 +72,7 @@ sudo ./install.sh --endpoint vpn.example.com
 **From source** (needs Go 1.26+ and Node 22+). Build, then copy the tarball to the VPS:
 
 ```bash
-git clone https://github.com/9zigen/wireguard-vps.git && cd wireguard-vps
+git clone https://github.com/9zigen/wgdash.git && cd wgdash
 make dist        # dist/wgdash-linux-{amd64,arm64}.tar.gz, SHA256SUMS, install.sh
 scp dist/wgdash-linux-amd64.tar.gz root@your-vps:
 ```

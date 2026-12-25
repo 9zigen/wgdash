@@ -373,7 +373,7 @@ func (s *System) Host(st *store.State) HostView {
 		} else {
 			add(Check{ID: "sandbox", Title: "wgdash service sandbox", Status: "warn",
 				Detail: "wgdash is not running under its hardened systemd unit.",
-				Fix:    "curl -fsSL https://github.com/9zigen/wireguard-vps/releases/latest/download/install.sh | sudo bash"})
+				Fix:    "curl -fsSL https://github.com/9zigen/wgdash/releases/latest/download/install.sh | sudo bash"})
 		}
 	}
 

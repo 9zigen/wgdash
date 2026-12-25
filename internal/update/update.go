@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	Repo = "9zigen/wireguard-vps"
+	Repo = "9zigen/wgdash"
 
 	DefaultAPI      = "https://api.github.com"
 	DefaultDownload = "https://github.com/" + Repo + "/releases/download"

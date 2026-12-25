@@ -903,7 +903,7 @@ function ConnectionLine({
             Still stuck?{" "}
             <a
               className="link"
-              href="https://github.com/9zigen/wireguard-vps#troubleshooting"
+              href="https://github.com/9zigen/wgdash#troubleshooting"
               target="_blank"
               rel="noreferrer"
             >
