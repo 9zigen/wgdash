@@ -10,7 +10,10 @@ import { cn } from "@/lib/utils"
 
 /** Who can open connections to whom, where each peer's internet goes, and what is public. */
 export function AccessMatrix({ state }: { state: AppState }) {
-  const peers = state.peers.filter((p) => p.enabled)
+  // network by network, in the order of the Networks page, so each one is a single block
+  const peers = state.networks.flatMap((n) => state.peers.filter((p) => p.enabled && p.network_id === n.id))
+  const startsNet = (i: number) => i > 0 && peers[i - 1].network_id !== peers[i].network_id
+  const netLine = "border-l border-l-foreground/[0.12]"
   const net = (id: string) => state.networks.find((n) => n.id === id)
   if (!peers.length) return null
   return (
@@ -27,8 +30,8 @@ export function AccessMatrix({ state }: { state: AppState }) {
           <TableHeader>
             <TableRow className="hover:bg-transparent">
               <TableHead>From ↓ / to →</TableHead>
-              {peers.map((p) => (
-                <TableHead key={p.id} className="w-10 px-1 text-center">
+              {peers.map((p, i) => (
+                <TableHead key={p.id} className={cn("w-10 px-1 text-center", startsNet(i) && netLine)}>
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <span className="inline-block max-w-16 cursor-default truncate align-middle text-xs">
@@ -47,15 +50,14 @@ export function AccessMatrix({ state }: { state: AppState }) {
           </TableHeader>
           <TableBody>
             {peers.map((a, i) => {
-              const newNet = i === 0 || peers[i - 1].network_id !== a.network_id
               return (
-                <TableRow key={a.id} className={cn(newNet && i > 0 && "border-t-2 border-t-foreground/[0.12]")}>
+                <TableRow key={a.id} className={cn(startsNet(i) && "border-t-2 border-t-foreground/[0.12]")}>
                   <TableCell>
                     <div className="font-medium">{a.name}</div>
                     <div className="text-xs text-muted-foreground">{net(a.network_id)?.name}</div>
                   </TableCell>
-                  {peers.map((b) => (
-                    <TableCell key={b.id} className="px-1 text-center">
+                  {peers.map((b, j) => (
+                    <TableCell key={b.id} className={cn("px-1 text-center", startsNet(j) && netLine)}>
                       {a.id === b.id ? (
                         <span className="text-muted-foreground">·</span>
                       ) : a.reaches.includes(b.id) ? (

@@ -1,5 +1,5 @@
 import * as React from "react"
-import { GlobeIcon, HouseIcon, ShieldOffIcon, RouteIcon, WifiOffIcon, CircleSlashIcon } from "lucide-react"
+import { GlobeIcon, HouseIcon, RouteIcon, WifiIcon, WifiOffIcon, CircleSlashIcon } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -20,11 +20,11 @@ function LanBadge({ subnets, nat }: { subnets: string[]; nat: boolean }) {
   const hidden = subnets.length - LAN_SHOWN
   const shown = all || hidden <= 0 ? subnets : subnets.slice(0, LAN_SHOWN)
   return (
-    <span className="inline-flex max-w-full flex-wrap items-center gap-1">
+    <span className="flex max-w-full min-w-0 flex-wrap items-center gap-1">
       <Tooltip>
         <TooltipTrigger asChild>
-          <Badge variant="outline" className={cn("max-w-full font-mono", all && "h-auto whitespace-normal")}>
-            <HouseIcon /> <span className={cn(!all && "truncate")}>{shown.join(", ")}</span>
+          <Badge variant="outline" className={cn("max-w-full shrink font-mono", all && "h-auto whitespace-normal")}>
+            <HouseIcon /> <span className={cn("min-w-0", !all && "truncate")}>{shown.join(", ")}</span>
             <span className="shrink-0 font-sans text-muted-foreground">· {nat ? "NAT" : "routed"}</span>
           </Badge>
         </TooltipTrigger>
@@ -36,7 +36,7 @@ function LanBadge({ subnets, nat }: { subnets: string[]; nat: boolean }) {
           onClick={() => setAll((a) => !a)}
           aria-expanded={all}
           aria-label={all ? "Show fewer subnets" : `Show all ${subnets.length} subnets`}
-          className="relative h-5 cursor-pointer rounded-md bg-chip px-1.5 text-[11px] leading-5 font-medium text-muted-foreground transition-colors outline-none after:absolute after:-inset-x-1 after:-inset-y-2.5 after:content-[''] hover:bg-chip-strong hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          className="relative h-5 cursor-pointer rounded-md bg-chip px-1.5 text-xs leading-5 font-medium text-muted-foreground transition-colors outline-none after:absolute after:-inset-x-1 after:-inset-y-2.5 after:content-[''] hover:bg-chip-strong hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           {all ? "less" : `+${hidden}`}
         </button>
@@ -120,13 +120,17 @@ export function InternetBadge({ peer: p, state }: { peer: Peer; state: AppState 
         </Badge>
       )
     default:
-      return p.no_internet ? (
-        <Badge variant="outline" className="text-muted-foreground">
-          <ShieldOffIcon /> not via VPN
-        </Badge>
-      ) : (
-        <Badge variant="outline" className="text-muted-foreground">
-          own connection
+      // the same for the device either way; whether it could use the VPN's is a detail
+      return (
+        <Badge
+          variant="outline"
+          title={
+            p.no_internet
+              ? "Uses its own internet connection. The VPN's is switched off for it."
+              : "Uses its own internet connection, not the VPN's."
+          }
+        >
+          <WifiIcon /> own
         </Badge>
       )
   }

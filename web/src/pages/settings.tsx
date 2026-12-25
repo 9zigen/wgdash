@@ -185,7 +185,7 @@ export function SettingsPage({ state }: { state: AppState }) {
                     </Badge>
                   ))}
                 </div>
-                <p className="text-xs leading-relaxed text-muted-foreground">
+                <p className="text-sm text-muted-foreground">
                   Detected automatically: every port a service on the VPS listens on publicly (e.g. SSH) and the
                   WireGuard ports. Re-apply after starting new services.
                 </p>

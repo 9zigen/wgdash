@@ -4,25 +4,19 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   ArrowUpIcon,
-  CornerDownRightIcon,
-  GlobeIcon,
   MonitorIcon,
   MonitorSmartphoneIcon,
-  NetworkIcon,
   RouterIcon,
   ShieldXIcon,
   type LucideIcon,
 } from "lucide-react"
 
-import type { AppState, Peer, Routing } from "@/lib/api"
-import { lanClosed, type Traffic, visitorFor } from "@/lib/peer-traffic"
+import type { AppState, Peer } from "@/lib/api"
+import { lanClosed, visitorFor } from "@/lib/peer-traffic"
 import { cn } from "@/lib/utils"
 
-// Small pictures for the peer form: what a choice does to the traffic, with the real names and
-// addresses. They run left to right, and top to bottom on a phone.
-
-const shorten = (list: string[]) =>
-  list.length > 3 ? `${list.slice(0, 2).join(", ")} +${list.length - 2}\u00a0more` : list.join(", ")
+// A small picture for the peer form: what a choice does to the traffic, with the real names and
+// addresses. It runs left to right, and top to bottom on a phone.
 
 function Tile({ icon: Icon, className }: { icon: LucideIcon; className?: string }) {
   return (
@@ -40,39 +34,22 @@ function Node({ icon, name, address }: { icon: LucideIcon; name: string; address
         <span className="line-clamp-2 text-xs font-medium wrap-anywhere" title={name}>
           {name}
         </span>
-        {address && (
-          <span className="font-mono text-[11px] leading-4 wrap-anywhere text-muted-foreground">{address}</span>
-        )}
+        {address && <span className="font-mono text-xs wrap-anywhere text-muted-foreground">{address}</span>}
       </span>
     </div>
   )
 }
 
-/**
- * An arrow with its label above the line. Dashed is for what stays outside the tunnel. On a phone, a
- * branch turns off to the right, so two of them don't read as one chain.
- */
-function Arrow({
-  children,
-  back,
-  dashed,
-  branch,
-}: {
-  children: React.ReactNode
-  back?: boolean
-  dashed?: boolean
-  branch?: boolean
-}) {
-  const Down = branch ? CornerDownRightIcon : back ? ArrowUpIcon : ArrowDownIcon
+/** An arrow with its label above the line. */
+function Arrow({ children, back }: { children: React.ReactNode; back?: boolean }) {
+  const Down = back ? ArrowUpIcon : ArrowDownIcon
   return (
     <div className="flex min-w-0 items-center gap-2 sm:flex-col sm:gap-1">
       <Down className="size-3.5 shrink-0 text-muted-foreground sm:hidden" />
-      <span className="max-w-full min-w-0 text-[11px] leading-4 text-balance text-muted-foreground sm:text-center">
-        {children}
-      </span>
+      <span className="max-w-full min-w-0 text-xs text-balance text-muted-foreground sm:text-center">{children}</span>
       <span className="hidden w-full items-center text-muted-foreground sm:flex">
         {back && <ArrowLeftIcon className="-mr-1 size-3.5 shrink-0" />}
-        <span className={cn("flex-1 border-t border-current", dashed && "border-dashed")} />
+        <span className="flex-1 border-t border-current" />
         {!back && <ArrowRightIcon className="-ml-1 size-3.5 shrink-0" />}
       </span>
     </div>
@@ -84,7 +61,7 @@ function Closed({ title, className, children }: { title: string; className?: str
   return (
     <div role="status" className={cn("flex items-center gap-3 rounded-lg bg-sunk p-3", className)}>
       <Tile icon={ShieldXIcon} className="text-warning-text" />
-      <p className="text-xs leading-relaxed">
+      <p className="text-sm">
         <span className="font-medium">{title}</span> {children}
       </p>
     </div>
@@ -207,137 +184,5 @@ export function LanDiagram({
         address={subnets.length > 1 ? `${subnets[0]} +${subnets.length - 1} more` : subnets[0]}
       />
     </Diagram>
-  )
-}
-
-// ----------------------------------------------------------------------------- internet & routing
-
-/** Which traffic goes into the tunnel, and which stays on the device's own connection. */
-export function RoutingDiagram({
-  peer,
-  name,
-  router,
-  routing,
-  extras,
-  traffic: { routes, internet },
-  exit,
-}: {
-  peer?: Peer
-  name: string
-  /** Whether a LAN sits behind this peer. */
-  router: boolean
-  routing: Routing
-  /** Whether the list holds internet addresses besides the private networks. */
-  extras: boolean
-  traffic: Traffic
-  /** Name of the exit peer, when the network's internet leaves there. */
-  exit?: string
-}) {
-  const through = exit ? `tunnel → VPS → ${exit}` : "tunnel → VPS"
-  const way = {
-    own: "its own connection",
-    vpn: through,
-    v6: `IPv6: ${through}. IPv4: its own connection`,
-    blocked: "tunnel, but the VPS lets nothing out",
-  }[internet]
-  const custom = routing === "custom"
-  const lines = [
-    { list: routes.open, note: "" },
-    { list: routes.replies, note: "can only reply" },
-    { list: routes.isolated, note: "only the VPS answers" },
-    { list: routes.unlinked, note: "network not linked", dead: true },
-    { list: routes.unknown, note: "no other peer has this", dead: true },
-    { list: routes.blocked, note: "no internet via VPN", dead: true },
-  ].filter((l) => l.list.length)
-  const nets = custom ? "Your AllowedIPs" : extras ? "Private networks and extras" : "Private networks"
-  // everything through the tunnel already covers a Custom list that holds nothing else
-  const showNets = !custom || lines.length > 0 || internet === "own"
-  const lane = "pl-2.5 sm:pl-0"
-  return (
-    <Diagram
-      label={[
-        showNets &&
-          (lines.length
-            ? `${nets} go through the tunnel to the VPS: ${lines
-                .map((l) => l.list.join(", ") + (l.note && ` (${l.note})`))
-                .join("; ")}.`
-            : `${nets}: none yet, so nothing uses the tunnel.`),
-        `Internet: ${way}.`,
-      ]
-        .filter(Boolean)
-        .join(" ")}
-      className="sm:min-h-29.5 sm:grid-cols-[auto_1fr_auto]"
-    >
-      <div className={cn(showNets && "sm:row-span-2")}>
-        <Node
-          icon={router ? RouterIcon : MonitorSmartphoneIcon}
-          name={name.trim() || "This peer"}
-          address={peer?.address}
-        />
-      </div>
-      {showNets && (
-        <>
-          <div className={lane}>
-            <Arrow branch dashed={!lines.length}>
-              <span className={cn(lines.length > 0 && "text-foreground")}>
-                {lines.length ? "tunnel → VPS" : "nothing uses the tunnel"}
-              </span>
-            </Arrow>
-          </div>
-          <Destination icon={NetworkIcon} name={nets}>
-            {lines.length
-              ? lines.map((l) => (
-                  <span key={l.note}>
-                    <span className="font-mono">{shorten(l.list)}</span>
-                    {l.note && (
-                      <span className={cn(l.dead && "text-warning-text")}>
-                        {l.list.length > 1 ? " · " : " "}
-                        {l.note}
-                      </span>
-                    )}
-                  </span>
-                ))
-              : "none yet"}
-          </Destination>
-        </>
-      )}
-      <div className={lane}>
-        <Arrow branch dashed={internet === "own"}>
-          <span className={cn(internet === "blocked" ? "text-warning-text" : internet !== "own" && "text-foreground")}>
-            {way}
-          </span>
-        </Arrow>
-      </div>
-      <Destination
-        icon={internet === "blocked" ? ShieldXIcon : GlobeIcon}
-        tile={internet === "blocked" ? "text-warning-text" : undefined}
-        name="Internet"
-      >
-        {internet === "own" ? "and everything else" : internet === "blocked" ? "not reachable" : null}
-      </Destination>
-    </Diagram>
-  )
-}
-
-/** Where a lane ends, with room for a list of networks beside the icon. */
-function Destination({
-  icon,
-  tile,
-  name,
-  children,
-}: {
-  icon: LucideIcon
-  tile?: string
-  name: string
-  children: React.ReactNode
-}) {
-  return (
-    <div className="flex min-w-0 items-center gap-2.5 pl-8 sm:w-64 sm:pl-0">
-      <Tile icon={icon} className={tile} />
-      <span className="grid min-w-0">
-        <span className="text-xs font-medium">{name}</span>
-        {children && <span className="grid text-[11px] leading-4 wrap-anywhere text-muted-foreground">{children}</span>}
-      </span>
-    </div>
   )
 }

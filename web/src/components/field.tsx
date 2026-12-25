@@ -47,7 +47,7 @@ export function Field({
       </Label>
       <FieldContext.Provider value={ids}>{children}</FieldContext.Provider>
       {hint && (
-        <p id={ids.hintId} className="text-xs leading-relaxed text-muted-foreground">
+        <p id={ids.hintId} className="text-sm text-muted-foreground">
           {hint}
         </p>
       )}
@@ -81,7 +81,7 @@ export function SwitchRow({
           {title}
         </span>
         {description && (
-          <span id={ids["aria-describedby"]} className="text-xs leading-relaxed text-muted-foreground">
+          <span id={ids["aria-describedby"]} className="text-sm text-muted-foreground">
             {description}
           </span>
         )}
@@ -117,7 +117,7 @@ export function MoreToggle({
     >
       <div className="grid flex-1 gap-0.5">
         <span className="text-sm font-semibold">{open ? "Fewer options" : "More options"}</span>
-        {!open && <span className="text-xs leading-relaxed text-muted-foreground">{summary}</span>}
+        {!open && <span className="text-sm text-muted-foreground">{summary}</span>}
       </div>
       <ChevronDownIcon className={cn("size-4 text-muted-foreground transition-transform", open && "rotate-180")} />
     </button>

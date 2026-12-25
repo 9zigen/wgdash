@@ -1,8 +1,8 @@
 import {
   Building2Icon,
+  CpuIcon,
   HouseIcon,
   NetworkIcon,
-  ServerIcon,
   ShieldOffIcon,
   SlidersHorizontalIcon,
   SmartphoneIcon,
@@ -57,7 +57,7 @@ export const PEER_TEMPLATES: PeerTemplate[] = [
   },
   {
     id: "server",
-    icon: ServerIcon,
+    icon: CpuIcon,
     title: "Server / IoT",
     description: "Reaches the private networks only. No internet through the VPN.",
     values: { routing: "split", no_internet: true },

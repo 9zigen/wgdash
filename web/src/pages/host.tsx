@@ -16,7 +16,7 @@ import { Field, SwitchRow } from "@/components/field"
 import { usePasswordPrompt } from "@/components/password-prompt"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { CodeBlock } from "@/components/ui/code-block"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
@@ -74,9 +74,9 @@ function CheckRow({ check, busy, onAction }: { check: HostCheck; busy: boolean; 
         <div className="col-start-2 grid gap-2">
           {check.fix && (
             <div className="grid gap-1.5">
-              <span className="text-xs text-muted-foreground">Run on the VPS:</span>
+              <span className="text-sm text-muted-foreground">Run on the VPS:</span>
               <div className="flex items-start gap-1.5">
-                <CodeBlock text={check.fix} className="flex-1 px-2.5 py-2 text-[11px]" />
+                <CodeBlock text={check.fix} className="flex-1 px-2.5 py-2" />
                 <Button
                   variant="ghost"
                   size="icon-sm"
@@ -107,7 +107,7 @@ function PortList({ label, ports, variant }: { label: string; ports: string[]; v
   if (!ports.length) return null
   return (
     <div className="flex flex-wrap items-center gap-1">
-      <span className="mr-1 text-xs text-muted-foreground">{label}</span>
+      <span className="mr-1 text-sm text-muted-foreground">{label}</span>
       {ports.map((p) => (
         <Badge key={p} variant={variant} className="font-mono">
           {p}
@@ -224,7 +224,7 @@ function HostCards({ info }: { info: HostInfo }) {
                 explanations stay readable while the controls themselves are disabled */}
             <div className="grid gap-4 rounded-xl bg-sunk p-3">
               {!d.firewall && (
-                <p className="text-xs text-muted-foreground">Turn on the host firewall to change these.</p>
+                <p className="text-sm text-muted-foreground">Turn on the host firewall to change these.</p>
               )}
               <div className="grid gap-2">
                 <PortList label="Always open" ports={always} variant="secondary" />
@@ -292,7 +292,7 @@ function HostCards({ info }: { info: HostInfo }) {
             </SwitchRow>
           </CardContent>
           <CardFooter className="justify-end gap-3">
-            {dirty && <span className="text-xs text-muted-foreground">Not applied yet</span>}
+            {dirty && <span className="text-sm text-muted-foreground">Not applied yet</span>}
             <Button type="button" variant="outline" disabled={!dirty || busy} onClick={() => setD(saved)}>
               Reset
             </Button>
@@ -305,8 +305,8 @@ function HostCards({ info }: { info: HostInfo }) {
 
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center justify-between gap-2">
-            Audit
+          <CardTitle>Audit</CardTitle>
+          <CardAction className="-mt-1.5">
             <Button
               variant="ghost"
               size="icon-sm"
@@ -315,7 +315,7 @@ function HostCards({ info }: { info: HostInfo }) {
             >
               <RefreshCwIcon />
             </Button>
-          </CardTitle>
+          </CardAction>
           <CardDescription>
             The usual ways a VPS gets taken over, checked on this machine. {summary} wgdash changes only what the
             switches on this page cover; the rest comes with a command to run yourself.

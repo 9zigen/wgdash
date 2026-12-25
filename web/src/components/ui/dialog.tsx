@@ -152,13 +152,7 @@ function DialogContent(props: React.ComponentProps<typeof DialogPrimitive.Conten
 }
 
 function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="dialog-header"
-      className={cn("flex flex-col gap-2 text-center sm:text-left", className)}
-      {...props}
-    />
-  )
+  return <div data-slot="dialog-header" className={cn("flex flex-col gap-2 text-left", className)} {...props} />
 }
 
 // `sticky` keeps the actions in view at the bottom of a long, scrolling dialog form. The panel leaves

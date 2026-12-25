@@ -160,7 +160,7 @@ export function LinuxSetup({
             onChange={(e) => setO((x) => ({ ...x, iface: e.target.value }))}
           />
           {badName && (
-            <p id="linux-iface-err" role="alert" className="text-xs leading-relaxed text-destructive-text">
+            <p id="linux-iface-err" role="alert" className="text-sm text-destructive-text">
               No spaces: use letters, digits, dots, dashes or underscores, and start with a letter or digit.
             </p>
           )}
@@ -223,7 +223,7 @@ export function LinuxSetup({
                 </Button>
               </div>
             </div>
-            <p className="text-xs leading-relaxed text-muted-foreground">
+            <p className="text-sm text-muted-foreground">
               {peer.has_private_key && "Contains this peer's private key, so don't share it. "}
               It installs WireGuard if needed, writes <Cmd>/etc/wireguard/{made}.conf</Cmd> and starts the tunnel, now
               and at every boot. If an update doesn't start or can't reach the VPS, the old config comes back.
@@ -262,14 +262,14 @@ export function LinuxSetup({
                 </ToggleGroup>
               </span>
             </div>
-            <ol className="grid gap-3 text-xs text-muted-foreground">
+            <ol className="grid gap-3 text-sm text-muted-foreground">
               {steps.map((step, i) => (
                 <Step key={i} n={i + 1}>
                   {step}
                 </Step>
               ))}
             </ol>
-            <p className="text-xs leading-relaxed text-muted-foreground">
+            <p className="text-sm text-muted-foreground">
               You can also copy the script and paste it into a root shell
               {peer.has_private_key ? ", but the shell's history then keeps the private key." : "."}
             </p>

@@ -687,30 +687,6 @@ func (s *Server) Handler() http.Handler {
 	return s.guard(s.securityHeaders(mux))
 }
 
-// spa serves the built frontend, falling back to index.html for client-side routes.
-func (s *Server) spa() http.Handler {
-	if s.Static == nil {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			http.Error(w, "frontend not built – run `make web`", http.StatusNotFound)
-		})
-	}
-	files := http.FileServerFS(s.Static)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		path := strings.TrimPrefix(r.URL.Path, "/")
-		if path != "" {
-			if st, err := fs.Stat(s.Static, path); err == nil && !st.IsDir() {
-				if strings.HasPrefix(path, "assets/") {
-					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-				}
-				files.ServeHTTP(w, r)
-				return
-			}
-		}
-		w.Header().Set("Cache-Control", "no-cache")
-		http.ServeFileFS(w, r, s.Static, "index.html")
-	})
-}
-
 func (s *Server) securityHeaders(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS != nil && s.TLSMode == "auto" {

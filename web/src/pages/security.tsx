@@ -503,7 +503,7 @@ function AccessCard({ state, sec }: { state: AppState; sec: Security }) {
                 Internet
               </ToggleGroupItem>
             </ToggleGroup>
-            <p className="text-xs leading-relaxed text-muted-foreground">
+            <p className="text-sm text-muted-foreground">
               {ACCESS_HELP[access]}
               {access === "vpn" && (
                 <>

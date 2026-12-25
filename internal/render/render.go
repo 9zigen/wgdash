@@ -17,7 +17,8 @@
 //     inbound allowed) – a fully transparent "static IP" for e.g. a home router.
 //   - New connections from the internet into the VPN are dropped unless they target a
 //     forwarded public IPv4 or a routed public prefix.
-//   - Isolate blocks traffic between a network's peers, and to the LANs behind them.
+//   - Isolate blocks traffic between a network's peers, and to the LANs behind them. A public prefix
+//     behind a peer stays reachable, as it is from the internet.
 package render
 
 import (
@@ -539,9 +540,10 @@ func NftRuleset(st *store.State, env Env) string {
 			own4, own6 = append(own4, r4...), append(own6, r6...)
 		}
 		if n.Isolate {
-			fwd = append(fwd, fmt.Sprintf("iifname %s oifname %s ip saddr %s ip daddr %s drop", i, i, set(own4), set(own4)))
+			// by destination only: a peer may also send from its public prefix, which is not in the list
+			fwd = append(fwd, fmt.Sprintf("iifname %s oifname %s ip daddr %s drop", i, i, set(own4)))
 			if len(own6) > 0 {
-				fwd = append(fwd, fmt.Sprintf("iifname %s oifname %s ip6 saddr %s ip6 daddr %s drop", i, i, set(own6), set(own6)))
+				fwd = append(fwd, fmt.Sprintf("iifname %s oifname %s ip6 daddr %s drop", i, i, set(own6)))
 			}
 		}
 		fwd = append(fwd, fmt.Sprintf("iifname %s oifname %s accept", i, i))

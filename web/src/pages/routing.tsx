@@ -12,7 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { api, type AppState, type MutationResult, type Network, useApiMutation, usePlan } from "@/lib/api"
 import { allows, describeLink, type Links, newRoutesHint, setWay } from "@/lib/links"
 import { AccessMatrix } from "@/components/access-matrix"
-import { EgressBadge } from "@/pages/networks"
+import { EgressBadge, IsolatedBadge } from "@/pages/networks"
 
 function Code({ children }: { children: React.ReactNode }) {
   return (
@@ -221,7 +221,7 @@ export function RoutingPage({ state }: { state: AppState }) {
                 {offline.length > 0 && (
                   <Badge variant="outline">no internet: {offline.map((p) => p.name).join(", ")}</Badge>
                 )}
-                {n.isolate && <Badge variant="outline">peer ↔ peer blocked</Badge>}
+                {n.isolate && <IsolatedBadge />}
               </div>
             )
           })}
@@ -255,7 +255,7 @@ export function RoutingPage({ state }: { state: AppState }) {
                     <div className="font-mono text-sm font-medium">{i.iface}</div>
                     <Code>{i.commands.join("\n")}</Code>
                     <details className="text-sm">
-                      <summary className="cursor-pointer text-muted-foreground">WireGuard config</summary>
+                      <summary className="cursor-pointer py-1 text-muted-foreground">WireGuard config</summary>
                       <div className="pt-2">
                         <Code>{i.conf}</Code>
                       </div>

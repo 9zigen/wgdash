@@ -3,6 +3,17 @@
 Release notes for wgdash. The dashboard shows a new version's section before you update, and the
 running version's section afterward.
 
+## v0.1.34
+
+- **Adding a peer is shorter.** Pick what you are connecting, give it a name, and the role fills in the rest, summed up in a sentence or two. **Change details** opens the full form. The config window shows the connection waiting, and lights up when the device first connects.
+- **The peer form draws where traffic goes**: this peer, the VPS, and every network by what the peer can do there. Type an address or a name, or click a network, to see where it ends up and why, before you save.
+- **Scenarios show your own setup** as small maps, with what is still missing and who is connected.
+- **Isolate peers** also covers traffic sent from a peer's public IPv6 prefix. New connections that come in through an exit peer to other peers of an isolated network are blocked as well.
+- A LAN that overlaps with another one is pointed out while you type, and a new site asks for its LAN.
+- Explanations are larger, and grey text is darker in light mode. Networks without internet are marked "private only".
+- The access matrix is grouped by network.
+- The dashboard downloads about 70% less, and a tab that was open during an update loads the new version by itself. **Reload open tabs once after this update**: they do not have that yet.
+
 ## v0.1.33
 
 - **Set up a Linux machine with one script.** A peer's config window has a new **Linux** tab, for a server, a gateway such as Proxmox, or a desktop. The script installs WireGuard, starts the tunnel now and at every boot, and checks that it connects. After a change to the peer, run the new script to update the same tunnel.

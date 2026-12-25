@@ -90,7 +90,7 @@ export function LoginPage() {
                     value={code}
                     onChange={(e) => setCode(e.target.value)}
                   />
-                  <p className="text-xs leading-relaxed text-muted-foreground">
+                  <p className="text-sm text-muted-foreground">
                     The 6-digit code from your authenticator app. No phone? Enter one of your recovery codes instead.
                   </p>
                 </div>

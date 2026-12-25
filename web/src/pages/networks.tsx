@@ -3,11 +3,12 @@ import {
   ArrowLeftIcon,
   EllipsisIcon,
   GlobeIcon,
+  NetworkIcon,
   PencilIcon,
   PlusIcon,
   RouteIcon,
-  ShieldOffIcon,
   Trash2Icon,
+  UserLockIcon,
 } from "lucide-react"
 import { toast } from "sonner"
 
@@ -62,8 +63,16 @@ export function EgressBadge({ n, state }: { n: Network; state: AppState }) {
       </Badge>
     )
   return (
-    <Badge variant="outline" className="text-muted-foreground">
-      <ShieldOffIcon /> no internet
+    <Badge variant="outline" title="No internet through this network">
+      <NetworkIcon /> private only
+    </Badge>
+  )
+}
+
+export function IsolatedBadge() {
+  return (
+    <Badge variant="outline" title="Its peers can't reach each other">
+      <UserLockIcon /> isolated
     </Badge>
   )
 }
@@ -171,7 +180,7 @@ export function NetworksPage({ state }: { state: AppState }) {
                     <span className="font-mono">{n.cidr}</span>
                     {n.cidr6 && <span className="font-mono">{n.cidr6}</span>}
                     <EgressBadge n={n} state={state} />
-                    {n.isolate && <Badge variant="outline">isolated</Badge>}
+                    {n.isolate && <IsolatedBadge />}
                     <Badge variant="outline">MTU {n.mtu}</Badge>
                   </div>
                 </li>
@@ -215,7 +224,7 @@ export function NetworksPage({ state }: { state: AppState }) {
                       <TableCell className="tabular-nums">{count}</TableCell>
                       <TableCell>
                         <div className="flex gap-1">
-                          {n.isolate && <Badge variant="outline">isolated</Badge>}
+                          {n.isolate && <IsolatedBadge />}
                           <Badge variant="outline">MTU {n.mtu}</Badge>
                         </div>
                       </TableCell>
@@ -385,7 +394,7 @@ function NetworkDialog({
                 </div>
                 <div className="grid gap-1">
                   <span className="text-sm font-semibold">{t.title}</span>
-                  <span className="text-xs leading-relaxed text-muted-foreground">{t.description}</span>
+                  <span className="text-sm text-muted-foreground">{t.description}</span>
                 </div>
               </button>
             ))}

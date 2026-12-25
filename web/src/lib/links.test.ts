@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { allows, describeLink, type Links, newLanHint, newRoutesHint, setWay } from "@/lib/links"
+import { allows, describeLink, type Links, newLanHint, newRoutesHint, setWay, takenBy } from "@/lib/links"
 
 const none: Links = { links: [], one_way: [] }
 /** [a to b, b to a] */
@@ -145,5 +145,19 @@ describe("newLanHint", () => {
   })
   it("says nothing when no network was added", () => {
     expect(newLanHint(state(), "sites", "pve", [])).toBe("")
+  })
+})
+
+describe("takenBy", () => {
+  const state = {
+    networks: [{ name: "main", cidr: "10.8.0.0/24", cidr6: "" }],
+    peers: [{ id: "lab", name: "lab", routed_subnets: ["192.168.1.0/24"], public_prefixes: [] }],
+  }
+  it("finds an overlap in either direction, but not with itself", () => {
+    expect(takenBy(state, "192.168.1.128/25")).toBe("lab")
+    expect(takenBy(state, "192.168.0.0/16")).toBe("lab")
+    expect(takenBy(state, "10.0.0.0/8")).toBe("main")
+    expect(takenBy(state, "192.168.1.0/24", "lab")).toBeUndefined()
+    expect(takenBy(state, "192.168.2.0/24")).toBeUndefined()
   })
 })

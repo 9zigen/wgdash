@@ -97,7 +97,7 @@ export function ViewScript({ script }: { script: string }) {
 export function UndoScript({ script, file, children }: { script: string; file: string; children?: React.ReactNode }) {
   return (
     <Fold icon={<Undo2Icon />} title="Undo script" hint="removes only what this script added">
-      {children && <div className="text-xs leading-relaxed text-muted-foreground">{children}</div>}
+      {children && <div className="text-sm text-muted-foreground">{children}</div>}
       <CodeBlock text={script} label="Undo script" className="max-h-48 p-0" />
       <div className="flex gap-2">
         <CopyButton size="sm" variant="outline" text={script} />

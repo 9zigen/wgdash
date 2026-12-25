@@ -77,3 +77,6 @@ export function isPublic(net: string): boolean {
   const n = parse(net)
   return !!n && n.bits > 1 && !isPrivate(n)
 }
+
+/** Whether two networks share addresses: one of them is inside the other. */
+export const overlap = (a: string, b: string) => isInside(a, [b]) || isInside(b, [a])

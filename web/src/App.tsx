@@ -29,6 +29,7 @@ import { useTheme } from "@/hooks/use-theme"
 import { api, ApiError, useApiMutation, useAppState, useStatus } from "@/lib/api"
 import { ago } from "@/lib/format"
 import { cn } from "@/lib/utils"
+import { LazyPage } from "@/components/page-boundary"
 import { PeerDialogProvider } from "@/components/peer-dialog"
 import { ReleaseNotesProvider, UpdateBanner, UpdatePill } from "@/components/update-notice"
 import { LoginPage } from "@/pages/login"
@@ -257,7 +258,7 @@ export default function App() {
                     <TabsTrigger
                       key={t.id}
                       value={t.id}
-                      className="min-w-0 flex-auto flex-col gap-0.5 px-0 py-1.5 text-[11px] leading-none tracking-tight sm:flex-row sm:gap-1.5 sm:px-2 sm:py-1 sm:text-sm sm:tracking-normal lg:flex-none lg:px-3"
+                      className="min-w-0 flex-auto flex-col gap-0.5 px-0 py-1.5 text-[11px] leading-none tracking-tight min-[360px]:text-xs min-[360px]:leading-none sm:flex-row sm:gap-1.5 sm:px-2 sm:py-1 sm:text-sm sm:tracking-normal lg:flex-none lg:px-3"
                     >
                       <t.icon /> <span className="max-w-full truncate">{t.label}</span>
                     </TabsTrigger>
@@ -370,30 +371,30 @@ export default function App() {
                 <NetworksPage state={s} />
               </TabsContent>
               <TabsContent value="routing">
-                <React.Suspense fallback={null}>
+                <LazyPage>
                   <RoutingPage state={s} />
-                </React.Suspense>
+                </LazyPage>
               </TabsContent>
               <TabsContent value="activity">
-                <React.Suspense fallback={null}>
+                <LazyPage>
                   <ActivityPage state={s} status={status.data} />
-                </React.Suspense>
+                </LazyPage>
               </TabsContent>
               <TabsContent value="security">
-                <React.Suspense fallback={null}>
+                <LazyPage>
                   <SecurityPage state={s} />
-                </React.Suspense>
+                </LazyPage>
               </TabsContent>
               <TabsContent value="host">
-                <React.Suspense fallback={null}>
+                <LazyPage>
                   <HostPage />
-                </React.Suspense>
+                </LazyPage>
               </TabsContent>
               {/* stays mounted, so unsaved settings survive a look at another tab */}
               <TabsContent value="settings" forceMount className="data-[state=inactive]:hidden">
-                <React.Suspense fallback={null}>
+                <LazyPage>
                   <SettingsPage state={s} />
-                </React.Suspense>
+                </LazyPage>
               </TabsContent>
             </main>
           </Tabs>

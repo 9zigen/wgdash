@@ -1,6 +1,6 @@
 import type { AppState, Network, Peer } from "@/lib/api"
 import { listText } from "@/lib/format"
-import { isInside } from "@/lib/prefix"
+import { isInside, overlap } from "@/lib/prefix"
 
 export type Links = Pick<AppState, "links" | "one_way">
 
@@ -93,4 +93,20 @@ export function newLanHint(
       : allows(state, p.network_id, networkId) || allows(state, networkId, p.network_id)
   })
   return reimportHint(others, lans.length > 1 ? "these networks" : lans[0])
+}
+
+/** Who has these addresses already. Two LANs can't use the same ones: the VPS has one route for each. */
+export function takenBy(
+  state: {
+    networks: Pick<Network, "name" | "cidr" | "cidr6">[]
+    peers: Pick<Peer, "id" | "name" | "routed_subnets" | "public_prefixes">[]
+  },
+  lan: string,
+  selfId?: string,
+): string | undefined {
+  const uses = (nets: string[]) => nets.some((net) => net && overlap(lan, net))
+  return (
+    state.networks.find((n) => uses([n.cidr, n.cidr6]))?.name ??
+    state.peers.find((p) => p.id !== selfId && uses([...p.routed_subnets, ...p.public_prefixes]))?.name
+  )
 }

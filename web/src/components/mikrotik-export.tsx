@@ -158,7 +158,7 @@ export function MikroTikExport({
                 </span>
                 <span className="text-xs leading-snug font-normal text-muted-foreground">{m.sub}</span>
                 {m.id === suggested && (
-                  <span className="text-[11px] font-medium text-success-text">Suggested for this peer</span>
+                  <span className="text-xs font-medium text-success-text">Suggested for this peer</span>
                 )}
               </ToggleGroupItem>
             )
@@ -322,7 +322,7 @@ export function MikroTikExport({
 
           <div className="grid gap-2">
             <span className="text-sm font-medium">Then, on the router</span>
-            <ol className="grid gap-2 text-xs text-muted-foreground">
+            <ol className="grid gap-2 text-sm text-muted-foreground">
               <Step n={1}>
                 Back up first: <Cmd>/export file=before-wgdash</Cmd>
               </Step>

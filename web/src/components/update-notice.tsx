@@ -228,10 +228,10 @@ export function UpdateCard({ update }: { update: UpdateInfo }) {
           )}
         </div>
         {update.error && !quietError && (
-          <p className="text-xs text-destructive-text">The last check failed: {update.error}</p>
+          <p className="text-sm text-destructive-text">The last check failed: {update.error}</p>
         )}
         {update.error && quietError && (
-          <p className="text-xs text-muted-foreground">No release has been published to compare with yet.</p>
+          <p className="text-sm text-muted-foreground">No release has been published to compare with yet.</p>
         )}
         {update.available ? (
           <p className="leading-relaxed">

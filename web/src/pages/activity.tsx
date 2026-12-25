@@ -250,7 +250,7 @@ function LimitRow({ log }: { log: ConnLog }) {
         <label htmlFor={id} className="text-sm font-medium">
           Events to keep
         </label>
-        <span id={`${id}-hint`} className="text-xs leading-relaxed text-muted-foreground">
+        <span id={`${id}-hint`} className="text-sm text-muted-foreground">
           {log.events.length.toLocaleString()} of {log.limit.toLocaleString()} used. When the log is full, each new
           event overwrites the oldest. Between {log.limit_min.toLocaleString()} and {log.limit_max.toLocaleString()}.
           {dropping > 0 && (
@@ -687,8 +687,8 @@ function PeerSummary({
           </span>
         </span>
         {fix && <span className="font-medium">{fix}</span>}
-        <span className="text-xs leading-relaxed text-muted-foreground">{text}</span>
-        {aside && <span className="text-xs leading-relaxed text-muted-foreground">{aside}</span>}
+        <span className="text-sm text-muted-foreground">{text}</span>
+        {aside && <span className="text-sm text-muted-foreground">{aside}</span>}
       </div>
       <div className="flex gap-2">
         {action}

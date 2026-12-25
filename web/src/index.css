@@ -64,7 +64,8 @@
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.47 0 0);
+  /* most of the small text is this grey, on tinted cards: at least 7:1 on all of them */
+  --muted-foreground: oklch(0.38 0 0);
   /* hover and selection fill: dark enough to see on the near-white page */
   --accent: oklch(0.945 0 0);
   --accent-foreground: oklch(0.205 0 0);
@@ -228,6 +229,92 @@ html [data-sonner-toaster][data-sonner-theme="light"] {
     transform: translateX(-0.75rem);
     opacity: 0;
     background: color-mix(in oklab, var(--foreground) 32%, transparent);
+  }
+}
+
+/* The address test on the peer form: a dot runs along the route and draws it, and where it ends lights
+   up. Without motion, the route is simply there. */
+@utility animate-travel {
+  offset-rotate: 0deg;
+  offset-distance: 100%;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: travel 800ms cubic-bezier(0.5, 0, 0.2, 1) backwards;
+  }
+}
+/* The same dot, gone once it has arrived. */
+@utility animate-deliver {
+  offset-rotate: 0deg;
+  opacity: 0;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: deliver 1100ms cubic-bezier(0.5, 0, 0.2, 1);
+  }
+}
+@utility animate-travel-line {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: travel-line 800ms cubic-bezier(0.5, 0, 0.2, 1) backwards;
+  }
+}
+@utility animate-arrive {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: arrive 350ms 720ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  }
+}
+@keyframes travel {
+  from {
+    offset-distance: 0%;
+  }
+}
+@keyframes deliver {
+  from {
+    offset-distance: 0%;
+    opacity: 1;
+  }
+  75% {
+    offset-distance: 100%;
+    opacity: 1;
+  }
+  to {
+    offset-distance: 100%;
+    opacity: 0;
+  }
+}
+@keyframes travel-line {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+@keyframes arrive {
+  from {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+}
+
+/* Adding a peer: the picked role grows into the top of the next step, and the dialog follows. */
+@utility morph-role {
+  view-transition-name: role;
+}
+@utility morph-dialog {
+  view-transition-name: peer-dialog;
+}
+::view-transition-group(role),
+::view-transition-group(peer-dialog) {
+  animation-duration: 380ms;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+/* the page behind stays as it is */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+}
+
+/* A line that waits for its first packet: the dashes creep towards the VPS. */
+@utility animate-waiting {
+  animation: waiting 1.2s linear infinite;
+}
+@keyframes waiting {
+  to {
+    stroke-dashoffset: -16;
   }
 }
 

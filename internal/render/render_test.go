@@ -183,7 +183,7 @@ func TestLinksAndIsolation(t *testing.T) {
 	nft := NftRuleset(st, env0)
 	for _, want := range []string{
 		`iifname "wg0" oifname "wg1" accept`,
-		`iifname "wg0" oifname "wg0" ip saddr { 10.8.0.0/24 } ip daddr { 10.8.0.0/24 } drop`,
+		`iifname "wg0" oifname "wg0" ip daddr { 10.8.0.0/24 } drop`,
 		`oifname "eth0" ip saddr { 10.8.0.0/24 } masquerade`,
 	} {
 		if !strings.Contains(nft, want) {
@@ -275,6 +275,21 @@ func TestGatewayNATCoversLinkedNetworks(t *testing.T) {
 	}
 }
 
+// A peer sends from its public prefix as well, and must not get to its neighbours that way.
+func TestIsolationIgnoresTheSource(t *testing.T) {
+	s := newStore(t)
+	n := net0(s)
+	in := netIn(n)
+	in.Isolate, in.CIDR6 = true, "fd08::/64"
+	if err := s.UpdateNetwork(n.ID, in); err != nil {
+		t.Fatal(err)
+	}
+	mustPeer(t, s, store.PeerInput{Name: ptr("home"), NetworkID: &n.ID, PublicPrefixes: &[]string{"2001:db8:200::/56"}})
+	nft := NftRuleset(s.Snapshot(), env0)
+	nftCheck(t, nft)
+	contains(t, nft, `iifname "wg0" oifname "wg0" ip6 daddr { fd08::/64 } drop`)
+}
+
 func TestIsolationCoversLANs(t *testing.T) {
 	s := newStore(t)
 	n := net0(s)
@@ -289,8 +304,8 @@ func TestIsolationCoversLANs(t *testing.T) {
 
 	nft := NftRuleset(st, env0)
 	nftCheck(t, nft)
-	contains(t, nft, `iifname "wg0" oifname "wg0" ip6 saddr { fd88::/64 } ip6 daddr { fd88::/64 } drop`)
-	drop := strings.Index(nft, `iifname "wg0" oifname "wg0" ip saddr { 10.8.0.0/24, 192.168.88.0/24 } ip daddr { 10.8.0.0/24, 192.168.88.0/24 } drop`)
+	contains(t, nft, `iifname "wg0" oifname "wg0" ip6 daddr { fd88::/64 } drop`)
+	drop := strings.Index(nft, `iifname "wg0" oifname "wg0" ip daddr { 10.8.0.0/24, 192.168.88.0/24 } drop`)
 	accept := strings.Index(nft, `iifname "wg0" oifname "wg0" accept`)
 	if drop < 0 || drop > accept {
 		t.Errorf("the LAN behind router is not isolated:\n%s", nft)

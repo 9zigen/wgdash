@@ -104,7 +104,7 @@ function Fleet({ peers, status }: { peers: Peer[]; status?: Status }) {
       {tones.slice(0, FLEET_MAX).map((t, i) => (
         <StatusDot key={i} tone={t} />
       ))}
-      {tones.length > FLEET_MAX && <span className="text-[10px] leading-none">+{tones.length - FLEET_MAX}</span>}
+      {tones.length > FLEET_MAX && <span className="text-xs leading-none">+{tones.length - FLEET_MAX}</span>}
     </span>
   )
 }
@@ -544,14 +544,14 @@ export function PeersPage({ state, status }: { state: AppState; status?: Status 
                 className="w-full pl-8 sm:w-48 lg:pr-8"
               />
               {!q && (
-                <kbd className="pointer-events-none absolute top-2 right-2 hidden h-5 items-center rounded bg-chip px-1.5 font-mono text-[11px] text-muted-foreground lg:inline-flex">
+                <kbd className="pointer-events-none absolute top-2 right-2 hidden h-5 items-center rounded bg-chip px-1.5 font-mono text-xs text-muted-foreground lg:inline-flex">
                   /
                 </kbd>
               )}
             </div>
             <Button onClick={() => dialogs.open({ networkId })} aria-keyshortcuts="n">
               <PlusIcon /> Add peer
-              <kbd className="hidden h-5 items-center rounded bg-primary-foreground/15 px-1.5 font-mono text-[11px] lg:inline-flex">
+              <kbd className="hidden h-5 items-center rounded bg-primary-foreground/15 px-1.5 font-mono text-xs lg:inline-flex">
                 N
               </kbd>
             </Button>
