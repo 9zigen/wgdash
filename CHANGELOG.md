@@ -3,6 +3,15 @@
 Release notes for wgdash. The dashboard shows a new version's section before you update, and the
 running version's section afterward.
 
+## v0.1.30
+
+- **The peer form shows what each mode does.** **Internet & routing** and **LAN behind this peer** have small diagrams with your own peers and networks: what goes through the tunnel, whose address a LAN device sees, and where its reply goes. Each mode also says when to pick it.
+- The diagrams follow the firewall. They say when nobody can connect to a LAN yet, when a peer can only reply to a network, when a typed network belongs to no other peer or is not linked, and when the settings would leave a device without internet.
+- **New Site peers start on Masquerade (NAT)** instead of Routed. It works on any device, while Routed needs the peer to be the LAN's router. Existing peers keep their setting.
+- The form flags entries that are not networks before you save, and says when a LAN change needs the config on that peer re-imported.
+- Turning **Internet via VPN** off and on again brings back full tunnel and the public IP settings. In both mode pickers, the arrow keys now select.
+- On phones, the peer form no longer cuts off fields at the right edge.
+
 ## v0.1.29
 
 - **Linked networks can reach a LAN behind a Linux gateway.** With **Masquerade (NAT)** on, the exported config translated only the peer's own network. A visitor from a linked network, or from a LAN behind another peer, reached the gateway but got no reply from the devices behind it. The config now covers them all. If you have such a gateway, export its config again and replace the file; if you added NAT lines by hand, leave them out. Routed gateways and MikroTik scripts don't change.

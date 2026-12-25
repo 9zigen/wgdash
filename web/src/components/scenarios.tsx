@@ -119,11 +119,11 @@ export function Scenarios({ state, onNewNetwork }: { state: AppState; onNewNetwo
         tone="mint"
         icon={Building2Icon}
         title="Bridge LANs, no internet"
-        description="Two or more sites reach each other's LANs through the VPS, routed without NAT. Nothing in the bridge reaches the internet."
+        description="Two or more sites reach each other's LANs through the VPS. Nothing in the bridge reaches the internet."
         status={bridgeSites.length >= 2 && <Done>{bridgeSites.length} sites</Done>}
         steps={[
           "Create a “Private LAN bridge” network (egress: none).",
-          "Add each site with the “Site · LAN bridge” role and its LAN subnet.",
+          "Add each site with the “Site · LAN bridge” role and its LAN subnet. Pick Routed if it is the LAN's router.",
           "Run the config on each site's router so the LANs route to each other.",
         ]}
       >

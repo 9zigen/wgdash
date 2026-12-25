@@ -135,7 +135,7 @@ Export the router's configuration first (`/export file=before-wgdash`) and start
 
 ### 2. Bridge two or more LANs without internet
 
-Use a network with egress *none*. Each site advertises its LAN subnet in **routed** mode (no NAT, real addresses on both sides), and the other sites get those subnets in their split-tunnel AllowedIPs. Nothing in the network can reach the internet. On a MikroTik, use the **Site** mode of the MikroTik tab. On Linux, the generated config already contains the forwarding rules.
+Use a network with egress *none*. Each site advertises its LAN subnet. Pick **Routed** for a site that is its LAN's router (no NAT, real addresses on both sides); keep **Masquerade (NAT)**, the default, for any other device. The other sites get those subnets in their split-tunnel AllowedIPs. Nothing in the network can reach the internet. On a MikroTik, use the **Site** mode of the MikroTik tab. On Linux, the generated config already contains the forwarding rules.
 
 ### 3. Both at once
 

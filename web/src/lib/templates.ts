@@ -51,9 +51,9 @@ export const PEER_TEMPLATES: PeerTemplate[] = [
     id: "site",
     icon: Building2Icon,
     title: "Site · LAN bridge",
-    description: "Joins a LAN to the other sites, routed without NAT. No internet through the VPN.",
+    description: "Joins a LAN to the other sites. No internet through the VPN.",
     prefers: "none",
-    values: { routing: "split", no_internet: true, site_nat: false, keepalive: 25 },
+    values: { routing: "split", no_internet: true, site_nat: true, keepalive: 25 },
   },
   {
     id: "server",

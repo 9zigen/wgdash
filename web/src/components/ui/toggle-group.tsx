@@ -16,8 +16,13 @@ function ToggleGroup({
   variant,
   size,
   children,
+  selectOnArrow,
   ...props
-}: React.ComponentProps<typeof ToggleGroupPrimitive.Root> & VariantProps<typeof toggleVariants>) {
+}: React.ComponentProps<typeof ToggleGroupPrimitive.Root> &
+  VariantProps<typeof toggleVariants> & {
+    /** Arrow keys pick the next option, as in any radio group, instead of only moving to it. */
+    selectOnArrow?: boolean
+  }) {
   const field = useFieldGroup()
   return (
     <ToggleGroupPrimitive.Root
@@ -29,6 +34,15 @@ function ToggleGroup({
         "group/toggle-group flex w-fit items-center rounded-md data-[variant=outline]:shadow-xs",
         className,
       )}
+      onKeyDown={(e) => {
+        if (!selectOnArrow || !e.key.startsWith("Arrow")) return
+        // Radix moves the focus in a timeout of its own
+        const group = e.currentTarget
+        setTimeout(() => {
+          const item = document.activeElement
+          if (item instanceof HTMLElement && group.contains(item) && item.ariaChecked !== "true") item.click()
+        })
+      }}
       {...props}
     >
       <ToggleGroupContext.Provider value={{ variant, size }}>{children}</ToggleGroupContext.Provider>
