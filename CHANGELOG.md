@@ -3,6 +3,11 @@
 Release notes for wgdash. The dashboard shows a new version's section before you update, and the
 running version's section afterward.
 
+## v0.1.28
+
+- The project moved to [github.com/9zigen/wgdash](https://github.com/9zigen/wgdash). The installer, `wgdash update`, the update check and the links in the dashboard now use the new address. Older versions keep updating: GitHub forwards the old address. If you saved the install command in a script, replace `9zigen/wireguard-vps` with `9zigen/wgdash`.
+- The README has new router recipes (one VLAN through the VPS, a router in two networks, reaching a home LAN from a phone) and current screenshots, including the Activity and Host tabs.
+
 ## v0.1.27
 
 - **One-way network links.** In **Routing → Network links**, each box now lets the network in that row connect to the one in that column. Tick one box and the other side can only reply; tick both for a link that works both ways. Existing links keep working both ways. After linking networks, the message names the peers that need their config again.
