@@ -158,7 +158,7 @@ function judge(typed: string, known: Routes, internetAllowed: boolean, exit: boo
  * Where the internet traffic goes. "blocked": into the tunnel, and no further. "v6" and "v6blocked": the
  * same for IPv6 only, while IPv4 stays on the device's own connection.
  */
-export type InternetWay = "own" | "vpn" | "v6" | "blocked" | "v6blocked"
+type InternetWay = "own" | "vpn" | "v6" | "blocked" | "v6blocked"
 
 export interface Traffic {
   routes: Routes

@@ -19,7 +19,7 @@ import {
 import { api, type UpdateInfo, useApiMutation } from "@/lib/api"
 import { ago } from "@/lib/format"
 
-export const UPDATE_COMMAND = "sudo wgdash update"
+const UPDATE_COMMAND = "sudo wgdash update"
 
 const DISMISS_KEY = "wgdash-update-dismissed" // release whose banner was closed
 const SEEN_KEY = "wgdash-seen-version" // version this browser last ran against
@@ -56,7 +56,7 @@ type NotesView = "latest" | "current"
 const NotesContext = React.createContext<(v: NotesView) => void>(() => {})
 
 /** Opens the release notes dialog from anywhere in the dashboard. */
-export const useReleaseNotes = () => React.useContext(NotesContext)
+const useReleaseNotes = () => React.useContext(NotesContext)
 
 function ReleaseNotesDialog({
   update,

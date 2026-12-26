@@ -10,7 +10,7 @@ import { listText } from "@/lib/format"
 export type Filter = "all" | "refused" | "harmless" | "moved"
 
 export const DAY = 86400
-export const HOUR = 3600
+const HOUR = 3600
 /** How recent the last handshake must be for a peer to count as online, as on the Peers tab. */
 const ONLINE = 180
 
@@ -62,8 +62,7 @@ export function detail(e: ConnEvent): string {
 }
 
 /** "Dec 15" */
-export const dateText = (ts: number) =>
-  new Date(ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+const dateText = (ts: number) => new Date(ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })
 
 /** Whether a peer has a handshake recent enough to count as online right now. */
 export const isOnline = (p: Peer, status?: Status) => {
@@ -101,7 +100,7 @@ const LAN_RANGES = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0
  * - "public": a public address, so the device sends traffic from elsewhere into the tunnel
  *   without NAT. Routing a public /24 to the peer is not the fix.
  */
-export type SourceKind = { kind: "lan"; suggest: string } | { kind: "tunnel" | "public" | "other" }
+type SourceKind = { kind: "lan"; suggest: string } | { kind: "tunnel" | "public" | "other" }
 
 export function sourceKind(from: string, network?: Network): SourceKind {
   if (ipv4(from) === undefined) return { kind: "other" }
@@ -236,9 +235,9 @@ export const ignorable = (e: ConnEvent, diagnose: Diagnose) => isHarmless(e) || 
 
 export type ProblemKind = "old-config" | "maybe-old-config" | "deleted" | "client" | "source" | "quiet" | "flapping"
 /** "act": the admin can fix it; "watch": worth knowing, may need a look at the device */
-export type Tone = "act" | "watch"
+type Tone = "act" | "watch"
 
-export const TONE: Record<ProblemKind, Tone> = {
+const TONE: Record<ProblemKind, Tone> = {
   "old-config": "act",
   "maybe-old-config": "watch",
   deleted: "act",
@@ -303,7 +302,7 @@ const QUIET_FACTOR = 3
 const FLAP_CHANGES = 4
 
 /** A refusal that proves the tunnel was up: data from the peer, dropped for its source address. */
-export const provesSession = (e: ConnEvent) => e.kind === "rejected" && e.reason === "bad-source" && !!e.peer_id
+const provesSession = (e: ConnEvent) => e.kind === "rejected" && e.reason === "bad-source" && !!e.peer_id
 
 /**
  * The fix for a peer whose traffic came from an address outside its allowed ones. Only a private
