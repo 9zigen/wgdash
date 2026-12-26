@@ -331,7 +331,7 @@ func (s *Server) stateView() StateView {
 	for i := range st.Peers {
 		p := &st.Peers[i]
 		pv := PeerView{Peer: *p, HasPrivateKey: p.PrivateKey != "", IsExit: render.IsExit(st, p),
-			EffectiveRouting: render.EffectiveRouting(st, p), Internet: render.Internet(st, p),
+			EffectiveRouting: render.EffectiveRouting(st, p), Internet: render.Internet(st, p, env),
 			Reaches: reaches[p.ID], PublicIPv4Resolved: render.PublicIPv4(p, env),
 			ClientAllowedIPsEffective: render.ClientAllowedIPs(st, p), ServerAllowedIPs: render.ServerAllowedIPs(st, p)}
 		pv.PrivateKey, pv.PSK = "", ""

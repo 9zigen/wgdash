@@ -477,8 +477,8 @@ func TestScenarioHomeRouterStaticIP(t *testing.T) {
 	}
 	conf := ClientConf(st, h, env0)
 	contains(t, conf, "AllowedIPs = 0.0.0.0/0, ::/0", "Public IPv4 203.0.113.10", "Public prefix 2001:db8:200::/56", "ip6tables -I FORWARD")
-	if Internet(st, h) != "vps" {
-		t.Errorf("internet = %s", Internet(st, h))
+	if Internet(st, h, env0) != "vps" {
+		t.Errorf("internet = %s", Internet(st, h, env0))
 	}
 	nftCheck(t, nft)
 
@@ -494,6 +494,33 @@ func TestScenarioHomeRouterStaticIP(t *testing.T) {
 	if _, err := s.AddPeer(store.PeerInput{Name: ptr("z"), NetworkID: &nid,
 		PublicPrefixes: &[]string{"2001:db8:200:10::/64"}}); err == nil {
 		t.Error("overlapping public prefix accepted")
+	}
+}
+
+// What the status says must be what the firewall does.
+func TestInternetBlocked(t *testing.T) {
+	s := newStore(t)
+	nid := net0(s).ID
+	all := &[]string{"0.0.0.0/0"}
+	off := mustPeer(t, s, store.PeerInput{Name: ptr("off"), NetworkID: &nid, NoInternet: ptr(true),
+		Routing: ptr("custom"), ClientAllowedIPs: all})
+	on := mustPeer(t, s, store.PeerInput{Name: ptr("on"), NetworkID: &nid, Routing: ptr("custom"), ClientAllowedIPs: all})
+	st := s.Snapshot()
+	off, on = st.Peer(off.ID), st.Peer(on.ID)
+
+	// custom routes still send everything into the tunnel, where the firewall drops it
+	contains(t, NftRuleset(st, env0), `ip saddr { `+off.Address+`/32 } ip daddr != { 10.8.0.0/24 } drop`)
+	if got := Internet(st, off, env0); got != "blocked" {
+		t.Errorf("internet switched off: %s", got)
+	}
+	if got := Internet(st, on, env0); got != "vps" {
+		t.Errorf("internet on: %s", got)
+	}
+
+	// without a WAN interface there is no NAT to leave through
+	contains(t, NftRuleset(st, Env{}), `iifname "wg0" oifname != { "wg0" } drop`)
+	if got := Internet(st, on, Env{}); got != "blocked" {
+		t.Errorf("no WAN interface: %s", got)
 	}
 }
 
@@ -514,8 +541,8 @@ func TestScenarioLANBridge(t *testing.T) {
 	if got := ClientAllowedIPs(st, a); !slices.Equal(got, []string{"10.30.0.0/24", "192.168.20.0/24", "192.168.30.0/24"}) {
 		t.Errorf("site AllowedIPs = %v", got)
 	}
-	if EffectiveRouting(st, a) != "split" || Internet(st, a) != "local" {
-		t.Errorf("routing=%s internet=%s", EffectiveRouting(st, a), Internet(st, a))
+	if EffectiveRouting(st, a) != "split" || Internet(st, a, env0) != "local" {
+		t.Errorf("routing=%s internet=%s", EffectiveRouting(st, a), Internet(st, a, env0))
 	}
 	if got := Reaches(st)[a.ID]; len(got) != 2 {
 		t.Errorf("reaches = %v", got)
@@ -551,8 +578,8 @@ func TestScenarioCombination(t *testing.T) {
 	if !slices.Contains(Reaches(st)[site.ID], h.ID) || !slices.Contains(Reaches(st)[h.ID], site.ID) {
 		t.Error("home and office should reach each other")
 	}
-	if Internet(st, phone) != "vps" || Internet(st, site) != "local" {
-		t.Errorf("internet phone=%s site=%s", Internet(st, phone), Internet(st, site))
+	if Internet(st, phone, env0) != "vps" || Internet(st, site, env0) != "local" {
+		t.Errorf("internet phone=%s site=%s", Internet(st, phone, env0), Internet(st, site, env0))
 	}
 	nft := NftRuleset(st, env0)
 	contains(t, nft,

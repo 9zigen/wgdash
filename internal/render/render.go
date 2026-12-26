@@ -338,19 +338,24 @@ func firstNonEmpty(v ...string) string {
 
 // Internet describes how a peer reaches the internet:
 // "vps" (through the VPS), "exit" (through the network's exit peer), "local" (its own
-// connection – not through the VPN), "blocked" (full tunnel but no working egress) or
-// "exit-node" (it is the exit).
-func Internet(st *store.State, p *store.Peer) string {
+// connection – not through the VPN), "blocked" (sent into the tunnel, but dropped there: switched off
+// for this peer, or no working egress) or "exit-node" (it is the exit).
+func Internet(st *store.State, p *store.Peer, env Env) string {
 	if IsExit(st, p) {
 		return "exit-node"
 	}
 	if !slices.Contains(ClientAllowedIPs(st, p), "0.0.0.0/0") {
 		return "local"
 	}
+	if p.NoInternet {
+		return "blocked"
+	}
 	n := st.Network(p.NetworkID)
 	switch n.Egress {
 	case store.EgressNAT:
-		return "vps"
+		if env.WAN != "" {
+			return "vps"
+		}
 	case store.EgressPeer:
 		if ExitPeer(st, n) != nil {
 			return "exit"
