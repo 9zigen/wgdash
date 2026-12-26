@@ -1,22 +1,41 @@
-# wgdash
+<div align="center">
 
-[![CI](https://github.com/9zigen/wgdash/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/9zigen/wgdash/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/9zigen/wgdash?sort=semver)](https://github.com/9zigen/wgdash/releases/latest)
-[![Go version](https://img.shields.io/github/go-mod/go-version/9zigen/wgdash)](go.mod)
-[![License: MIT](https://img.shields.io/github/license/9zigen/wgdash)](LICENSE)
+<img src="docs/logo.svg" width="96" height="96" alt="wgdash logo">
 
-wgdash turns a VPS into a self-hosted WireGuard server with a web dashboard and flexible routing between networks. It is a single static Go binary with the dashboard built in. There is no database, no container and no wg-quick.
+<h1>wgdash</h1>
 
-![Peers](docs/peers.png)
+<p>A self-hosted WireGuard server for your VPS, with a web dashboard and routing between networks.</p>
+
+<p>
+<a href="https://github.com/9zigen/wgdash/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/9zigen/wgdash?sort=semver&color=22c55e"></a>
+<a href="https://github.com/9zigen/wgdash/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/9zigen/wgdash/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+<a href="go.mod"><img alt="Go version" src="https://img.shields.io/github/go-mod/go-version/9zigen/wgdash?color=7c5ce6"></a>
+<a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/9zigen/wgdash?color=7c5ce6"></a>
+</p>
+
+<p><a href="#quick-start"><b>Install</b></a> · <a href="#what-it-does"><b>Features</b></a> · <a href="#scenarios"><b>Scenarios</b></a> · <a href="#routing-recipes"><b>Routing</b></a> · <a href="#dashboard-access-and-security"><b>Security</b></a> · <a href="#reference"><b>Reference</b></a> · <a href="#troubleshooting"><b>Troubleshooting</b></a></p>
+
+</div>
+
+<img alt="A demo of wgdash: a peer is added from the dashboard, its QR code is shown for the WireGuard app, the access matrix says who reaches whom, and the peers table shows who is connected" src="docs/hero.webp" width="100%">
+
+You install one binary on a VPS and open the dashboard. The rest is done in the browser.
+
+- **A peer in a minute.** Pick what you are connecting, then scan the QR code or run the setup script for Linux or MikroTik.
+- **Several networks, each with its own way out.** Internet traffic leaves through the VPS, through a peer at home, or not at all.
+- **You decide who reaches whom.** Networks are closed to each other until you link them, and the dashboard shows the result for every peer.
+- **Nothing is hidden.** Every command and firewall rule wgdash applies to the host can be read before and after.
+
+No Docker, no database and no wg-quick: a single static Go binary with the dashboard built in.
 
 <details>
-<summary>Dark theme</summary>
+<summary>Screenshots: the peers page in light and dark</summary>
+
+![Peers](docs/peers.png)
 
 ![Peers, dark theme](docs/peers-dark.png)
 
 </details>
-
-**Contents:** [What it does](#what-it-does) · [Quick start](#quick-start) · [Scenarios](#scenarios) · [Routing recipes](#routing-recipes) · [Dashboard access and security](#dashboard-access-and-security) · [Updating and uninstalling](#updating-and-uninstalling) · [Reference](#reference) · [Troubleshooting](#troubleshooting) · [How it works on the host](#how-it-works-on-the-host) · [Security notes](#security-notes) · [Development](#development) · [License](#license)
 
 ## What it does
 
