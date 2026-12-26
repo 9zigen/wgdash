@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/9zigen/wgdash/internal/store"
-	"github.com/9zigen/wgdash/internal/system"
+	"github.com/wgdash/wgdash/internal/store"
+	"github.com/wgdash/wgdash/internal/system"
 )
 
 type client struct {

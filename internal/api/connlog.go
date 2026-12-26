@@ -6,8 +6,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/9zigen/wgdash/internal/connlog"
-	"github.com/9zigen/wgdash/internal/store"
+	"github.com/wgdash/wgdash/internal/connlog"
+	"github.com/wgdash/wgdash/internal/store"
 )
 
 // connPoll is how often the tracker compares WireGuard status snapshots.

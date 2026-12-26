@@ -34,14 +34,14 @@ import (
 
 	"golang.org/x/term"
 
-	wgdash "github.com/9zigen/wgdash"
-	"github.com/9zigen/wgdash/internal/api"
-	"github.com/9zigen/wgdash/internal/connlog"
-	"github.com/9zigen/wgdash/internal/render"
-	"github.com/9zigen/wgdash/internal/store"
-	"github.com/9zigen/wgdash/internal/system"
-	"github.com/9zigen/wgdash/internal/update"
-	"github.com/9zigen/wgdash/web"
+	wgdash "github.com/wgdash/wgdash"
+	"github.com/wgdash/wgdash/internal/api"
+	"github.com/wgdash/wgdash/internal/connlog"
+	"github.com/wgdash/wgdash/internal/render"
+	"github.com/wgdash/wgdash/internal/store"
+	"github.com/wgdash/wgdash/internal/system"
+	"github.com/wgdash/wgdash/internal/update"
+	"github.com/wgdash/wgdash/web"
 )
 
 var version = "dev"

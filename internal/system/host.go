@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/9zigen/wgdash/internal/render"
-	"github.com/9zigen/wgdash/internal/store"
+	"github.com/wgdash/wgdash/internal/render"
+	"github.com/wgdash/wgdash/internal/store"
 )
 
 // This file looks after the VPS itself: which ports sshd uses (the host firewall never closes
@@ -373,7 +373,7 @@ func (s *System) Host(st *store.State) HostView {
 		} else {
 			add(Check{ID: "sandbox", Title: "wgdash service sandbox", Status: "warn",
 				Detail: "wgdash is not running under its hardened systemd unit.",
-				Fix:    "curl -fsSL https://github.com/9zigen/wgdash/releases/latest/download/install.sh | sudo bash"})
+				Fix:    "curl -fsSL https://github.com/wgdash/wgdash/releases/latest/download/install.sh | sudo bash"})
 		}
 	}
 

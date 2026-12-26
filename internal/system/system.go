@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/9zigen/wgdash/internal/render"
-	"github.com/9zigen/wgdash/internal/store"
+	"github.com/wgdash/wgdash/internal/render"
+	"github.com/wgdash/wgdash/internal/store"
 )
 
 type System struct {

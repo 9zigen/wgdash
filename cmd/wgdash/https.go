@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/9zigen/wgdash/internal/store"
+	"github.com/wgdash/wgdash/internal/store"
 )
 
 // envFile is where the service gets its environment (EnvironmentFile= in the unit).

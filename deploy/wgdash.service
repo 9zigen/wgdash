@@ -1,6 +1,6 @@
 [Unit]
 Description=wgdash - WireGuard server dashboard and router
-Documentation=https://github.com/9zigen/wgdash
+Documentation=https://github.com/wgdash/wgdash
 After=network-online.target nftables.service
 Wants=network-online.target
 

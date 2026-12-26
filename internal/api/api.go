@@ -22,11 +22,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/9zigen/wgdash/internal/connlog"
-	"github.com/9zigen/wgdash/internal/render"
-	"github.com/9zigen/wgdash/internal/store"
-	"github.com/9zigen/wgdash/internal/system"
-	"github.com/9zigen/wgdash/internal/update"
+	"github.com/wgdash/wgdash/internal/connlog"
+	"github.com/wgdash/wgdash/internal/render"
+	"github.com/wgdash/wgdash/internal/store"
+	"github.com/wgdash/wgdash/internal/system"
+	"github.com/wgdash/wgdash/internal/update"
 )
 
 const (

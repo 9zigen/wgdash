@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	Repo = "9zigen/wgdash"
+	Repo = "wgdash/wgdash"
 
 	DefaultAPI      = "https://api.github.com"
 	DefaultDownload = "https://github.com/" + Repo + "/releases/download"

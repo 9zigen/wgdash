@@ -45,9 +45,9 @@ import (
 
 	"golang.org/x/crypto/acme/autocert"
 
-	"github.com/9zigen/wgdash/internal/api"
-	"github.com/9zigen/wgdash/internal/store"
-	"github.com/9zigen/wgdash/internal/system"
+	"github.com/wgdash/wgdash/internal/api"
+	"github.com/wgdash/wgdash/internal/store"
+	"github.com/wgdash/wgdash/internal/system"
 )
 
 // HTTPS modes in effect, and the certificate a listener serves.

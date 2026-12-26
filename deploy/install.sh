@@ -2,7 +2,7 @@
 # wgdash installer and updater for Debian/Ubuntu (apt) and Fedora/RHEL/Alma/Rocky (dnf).
 #
 # Install or update to the latest release (downloads and verifies it):
-#   curl -fsSL https://github.com/9zigen/wgdash/releases/latest/download/install.sh | sudo bash -s -- --endpoint vpn.example.com
+#   curl -fsSL https://github.com/wgdash/wgdash/releases/latest/download/install.sh | sudo bash -s -- --endpoint vpn.example.com
 # From an unpacked release tarball, or from the repo root after `make build`:
 #   sudo ./install.sh [options]
 #
@@ -20,7 +20,7 @@
 # Running it again updates in place: state, password and /etc/default/wgdash are kept.
 set -euo pipefail
 
-REPO="9zigen/wgdash"
+REPO="wgdash/wgdash"
 PREFIX_BIN=/usr/local/bin/wgdash
 UNIT_DST=/etc/systemd/system/wgdash.service
 STATE_DIR=/var/lib/wgdash

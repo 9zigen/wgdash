@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/9zigen/wgdash/internal/store"
+	"github.com/wgdash/wgdash/internal/store"
 )
 
 // machine is a pretend Linux box: the script runs for real, with stand-ins for the system commands

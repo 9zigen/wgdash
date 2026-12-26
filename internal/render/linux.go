@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/9zigen/wgdash/internal/store"
+	"github.com/wgdash/wgdash/internal/store"
 )
 
 // Linux setup: a shell script that installs WireGuard, writes this peer's config for wg-quick and

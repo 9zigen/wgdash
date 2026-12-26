@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/9zigen/wgdash/internal/auth"
-	"github.com/9zigen/wgdash/internal/store"
-	"github.com/9zigen/wgdash/internal/system"
+	"github.com/wgdash/wgdash/internal/auth"
+	"github.com/wgdash/wgdash/internal/store"
+	"github.com/wgdash/wgdash/internal/system"
 )
 
 func newTestServer(t *testing.T) (*Server, *store.Store, *client) {

@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/9zigen/wgdash/internal/auth"
-	"github.com/9zigen/wgdash/internal/store"
+	"github.com/wgdash/wgdash/internal/auth"
+	"github.com/wgdash/wgdash/internal/store"
 )
 
 const (

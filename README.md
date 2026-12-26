@@ -7,10 +7,10 @@
 <p>A self-hosted WireGuard server for your VPS, with a web dashboard and routing between networks.</p>
 
 <p>
-<a href="https://github.com/9zigen/wgdash/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/9zigen/wgdash?sort=semver&color=22c55e"></a>
-<a href="https://github.com/9zigen/wgdash/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/9zigen/wgdash/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-<a href="go.mod"><img alt="Go version" src="https://img.shields.io/github/go-mod/go-version/9zigen/wgdash?color=7c5ce6"></a>
-<a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/9zigen/wgdash?color=7c5ce6"></a>
+<a href="https://github.com/wgdash/wgdash/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/wgdash/wgdash?sort=semver&color=22c55e"></a>
+<a href="https://github.com/wgdash/wgdash/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/wgdash/wgdash/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+<a href="go.mod"><img alt="Go version" src="https://img.shields.io/github/go-mod/go-version/wgdash/wgdash?color=7c5ce6"></a>
+<a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/wgdash/wgdash?color=7c5ce6"></a>
 </p>
 
 <p><a href="#quick-start"><b>Install</b></a> · <a href="#what-it-does"><b>Features</b></a> · <a href="#scenarios"><b>Scenarios</b></a> · <a href="#routing-recipes"><b>Routing</b></a> · <a href="#dashboard-access-and-security"><b>Security</b></a> · <a href="#reference"><b>Reference</b></a> · <a href="#troubleshooting"><b>Troubleshooting</b></a></p>
@@ -64,7 +64,7 @@ You need root access to a VPS running Debian, Ubuntu, Fedora or a RHEL-family di
 On the VPS:
 
 ```bash
-curl -fsSL https://github.com/9zigen/wgdash/releases/latest/download/install.sh | sudo bash -s -- --endpoint vpn.example.com
+curl -fsSL https://github.com/wgdash/wgdash/releases/latest/download/install.sh | sudo bash -s -- --endpoint vpn.example.com
 ```
 
 Replace `vpn.example.com` with the hostname or IP address your devices will connect to.
@@ -91,7 +91,7 @@ sudo ./install.sh --endpoint vpn.example.com
 **From source** (needs Go 1.26+ and Node 22+). Build, then copy the tarball to the VPS:
 
 ```bash
-git clone https://github.com/9zigen/wgdash.git && cd wgdash
+git clone https://github.com/wgdash/wgdash.git && cd wgdash
 make dist        # dist/wgdash-linux-{amd64,arm64}.tar.gz, SHA256SUMS, install.sh
 scp dist/wgdash-linux-amd64.tar.gz root@your-vps:
 ```

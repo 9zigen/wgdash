@@ -1,4 +1,4 @@
-module github.com/9zigen/wgdash
+module github.com/wgdash/wgdash
 
 go 1.26.0
 

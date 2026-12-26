@@ -1357,7 +1357,7 @@ function ConnectionLine({
             Still stuck?{" "}
             <a
               className="link"
-              href="https://github.com/9zigen/wgdash#troubleshooting"
+              href="https://github.com/wgdash/wgdash#troubleshooting"
               target="_blank"
               rel="noreferrer"
             >

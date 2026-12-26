@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/9zigen/wgdash/internal/store"
+	"github.com/wgdash/wgdash/internal/store"
 )
 
 func TestMikroTikInboundMode(t *testing.T) {

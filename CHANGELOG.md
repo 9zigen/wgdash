@@ -3,6 +3,11 @@
 Release notes for wgdash. The dashboard shows a new version's section before you update, and the
 running version's section afterward.
 
+## v0.1.36
+
+- The project moved to [github.com/wgdash/wgdash](https://github.com/wgdash/wgdash). The installer, `wgdash update`, the update check and the links in the dashboard now use the new address. Older versions keep updating: GitHub forwards the old address. If you saved the install command in a script, replace `9zigen/wgdash` with `wgdash/wgdash`.
+- The highlight in the access matrix follows the mouse at once, also with many peers.
+
 ## v0.1.35
 
 - **HTTPS is a setting now.** Choose a self-signed certificate or Let's Encrypt under **Security → HTTPS**; it takes effect at once, without a restart or editing a file. `WGDASH_TLS` still works, as the default until you choose.

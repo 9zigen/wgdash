@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/9zigen/wgdash/internal/store"
+	"github.com/wgdash/wgdash/internal/store"
 )
 
 // Defaults is the interface name, UDP port and subnet for the first network of a new install.
