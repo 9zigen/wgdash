@@ -6,6 +6,7 @@ running version's section afterward.
 ## v0.1.36
 
 - The project moved to [github.com/wgdash/wgdash](https://github.com/wgdash/wgdash). The installer, `wgdash update`, the update check and the links in the dashboard now use the new address. Older versions keep updating: GitHub forwards the old address. If you saved the install command in a script, replace `9zigen/wgdash` with `wgdash/wgdash`.
+- **Traffic paths is a map now.** Select a network under **Routing → Traffic paths** and follow its traffic through the VPS to the internet, the other networks and the LANs behind their peers, and see what the internet can reach. Point at a box in **Network links** and the map shows the line that would open or close.
 - The highlight in the access matrix follows the mouse at once, also with many peers.
 - The access matrix says "blocked" instead of "via VPS" for a peer whose own AllowedIPs send internet traffic into the tunnel while its internet access is switched off, and for every peer that would leave through a VPS without an internet interface. The firewall dropped this traffic already.
 

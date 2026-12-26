@@ -1,9 +1,8 @@
 import * as React from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { ArrowRightIcon, RefreshCwIcon } from "lucide-react"
+import { RefreshCwIcon } from "lucide-react"
 import { toast } from "sonner"
 
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -12,9 +11,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { api, type AppState, type MutationResult, type Network, useApiMutation, usePlan } from "@/lib/api"
 import { allows, describeLink, type Links, newRoutesHint, pairKey, setWay } from "@/lib/links"
 import { AccessMatrix, behindNames, clearOfHeader } from "@/components/access-matrix"
+import { TrafficMap } from "@/components/traffic-map"
 import { changes, describeChanges } from "@/lib/access"
 import { cn } from "@/lib/utils"
-import { EgressBadge, IsolatedBadge } from "@/pages/networks"
 
 /** The first column of the links: it stays in view when the table scrolls sideways. */
 const names = cn("sticky left-0 z-10 max-sm:max-w-32", behindNames, "before:bg-tint-sky")
@@ -79,6 +78,7 @@ export function RoutingPage({ state }: { state: AppState }) {
     setLinks.mutate(next, {
       onError: (e) => toast.error(e.message),
       onSuccess: () => {
+        setFollowed(a.id)
         const key = pairKey(a.id, b.id)
         const had = loadNotes()
         const kept = had.filter((k) => k !== key)
@@ -95,12 +95,14 @@ export function RoutingPage({ state }: { state: AppState }) {
     })
   }
   const plan = usePlan()
+  // The network the map follows. A link that changes puts its network there, so the new line is seen.
+  const [followed, setFollowed] = React.useState<string | null>(null)
 
-  // The box under the pointer or the keyboard focus, as [from, to]. The matrix shows what it would do.
+  // The box under the pointer or the keyboard focus, as [from, to]. The matrix and the map show what it would do.
   const [pointed, setPointed] = React.useState<[string, string] | null>(null)
-  const preview = pointed
-    ? changes(state, setWay(state, pointed[0], pointed[1], !allows(state, pointed[0], pointed[1])))
-    : undefined
+  const next = pointed && setWay(state, pointed[0], pointed[1], !allows(state, pointed[0], pointed[1]))
+  const preview = next ? changes(state, next) : undefined
+  const nameOf = (id: string) => nets.find((n) => n.id === id)?.name ?? id
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
@@ -133,7 +135,11 @@ export function RoutingPage({ state }: { state: AppState }) {
               <p className="mb-2 min-h-[2lh] text-sm text-muted-foreground sm:min-h-[1lh] pointer-coarse:hidden">
                 {!preview && "Point at a box to see what it would change."}
                 {/* only what a box would do is news, not the hint that comes back after it */}
-                <span role="status">{preview && describeChanges(state, preview)}</span>
+                <span role="status">
+                  {pointed &&
+                    preview &&
+                    `From ${nameOf(pointed[0])} to ${nameOf(pointed[1])}: ${describeChanges(state, preview)}`}
+                </span>
               </p>
               <Table aria-label="Network links" className="[&_td:first-child]:pl-0 [&_th:first-child]:pl-0">
                 <TableHeader>
@@ -219,56 +225,27 @@ export function RoutingPage({ state }: { state: AppState }) {
       <Card tone="mint">
         <CardHeader>
           <CardTitle>Traffic paths</CardTitle>
-          <CardDescription>Where traffic from each network can go.</CardDescription>
+          <CardDescription>
+            Where the VPS lets traffic from each network go. A device's own AllowedIPs can leave some of it out.
+            {nets.length > 1 && " Select a network to follow it."}
+          </CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-3">
-          {nets.map((n) => {
-            const others = nets
-              .filter((o) => o.id !== n.id)
-              .map((o) => ({ o, out: allows(state, n.id, o.id), back: allows(state, o.id, n.id) }))
-              .filter((l) => l.out || l.back)
-            // in an isolated network the LANs behind its peers are out of reach too
-            const reach = new Set([...(n.isolate ? [] : [n.id]), ...others.filter((l) => l.out).map((l) => l.o.id)])
-            const sites = state.peers.filter((p) => p.enabled && p.routed_subnets.length && reach.has(p.network_id))
-            const pubs = state.peers.filter(
-              (p) => p.enabled && p.network_id === n.id && (p.public_ipv4_resolved || p.public_prefixes.length),
-            )
-            const offline = state.peers.filter((p) => p.enabled && p.network_id === n.id && p.no_internet)
-            return (
-              <div
-                key={n.id}
-                className="flex flex-wrap items-center gap-2 rounded-xl bg-raised p-3 text-sm [&_[data-slot=badge]]:h-auto [&_[data-slot=badge]]:max-w-full [&_[data-slot=badge]]:[overflow-wrap:anywhere] [&_[data-slot=badge]]:whitespace-normal"
-              >
-                <span className="font-medium">{n.name}</span>
-                <span className="font-mono text-xs text-muted-foreground">{n.cidr}</span>
-                <ArrowRightIcon className="size-4 text-muted-foreground" />
-                <EgressBadge n={n} state={state} />
-                {others.map(({ o, out, back }) => (
-                  <Badge key={o.id} variant={out ? "secondary" : "outline"}>
-                    {out && back ? "↔" : out ? "→" : "←"} {o.name} <span className="font-mono">{o.cidr}</span>
-                    {!out && " (replies only)"}
-                  </Badge>
-                ))}
-                {sites.map((p) => (
-                  <Badge key={p.id} variant="outline">
-                    site {p.name}: <span className="font-mono">{p.routed_subnets.join(", ")}</span>
-                  </Badge>
-                ))}
-                {pubs.map((p) => (
-                  <Badge key={p.id} variant="public">
-                    public → {p.name}:{" "}
-                    <span className="font-mono">
-                      {[p.public_ipv4_resolved, ...p.public_prefixes].filter(Boolean).join(", ")}
-                    </span>
-                  </Badge>
-                ))}
-                {offline.length > 0 && (
-                  <Badge variant="outline">no internet: {offline.map((p) => p.name).join(", ")}</Badge>
-                )}
-                {n.isolate && <IsolatedBadge />}
-              </div>
-            )
-          })}
+        <CardContent className="@container">
+          <TrafficMap
+            state={state}
+            shown={followed}
+            onShow={setFollowed}
+            preview={
+              pointed && next && preview
+                ? {
+                    from: pointed[0],
+                    to: pointed[1],
+                    links: next,
+                    noticed: preview.gained.size + preview.lost.size > 0,
+                  }
+                : undefined
+            }
+          />
         </CardContent>
       </Card>
 

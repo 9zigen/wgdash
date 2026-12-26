@@ -119,7 +119,7 @@ export function changes(state: State & Links, next: Links): { gained: Set<string
 /** The same in a sentence: who could then connect to whom, or who can, once it is done. */
 export function describeChanges(state: State, { gained, lost }: ReturnType<typeof changes>, done = false): string {
   const all = gained.size ? gained : lost
-  if (!all.size) return "No peer would notice: nobody is there yet, or their own AllowedIPs leave each other out."
+  if (!all.size) return "No peer would notice, as nobody is there yet or their own AllowedIPs leave each other out."
   const names = (side: 0 | 1) => {
     const ids = [...new Set([...all].map((k) => k.split(">")[side]))]
     const list = ids.map((id) => state.peers.find((p) => p.id === id)?.name ?? id)

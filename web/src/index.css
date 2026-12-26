@@ -290,6 +290,86 @@ html [data-sonner-toaster][data-sonner-theme="light"] {
   }
 }
 
+/* The map on the Routing page. Its lines draw themselves from the network outwards. Packets take two
+   legs, to the VPS and on from there, in one shared cycle: all that leave the VPS leave it together, and
+   what comes from the other side never meets them on the same line. --packets says how many rounds. */
+@utility animate-draw {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: travel-line 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+}
+@utility animate-packet-1 {
+  offset-rotate: 0deg;
+  opacity: 0;
+  @media (prefers-reduced-motion: no-preference) {
+    animation:
+      packet-1-shown 2s linear var(--packets, 1),
+      packet-1 2s var(--packets, 1);
+  }
+}
+@utility animate-packet-2 {
+  offset-rotate: 0deg;
+  opacity: 0;
+  @media (prefers-reduced-motion: no-preference) {
+    animation:
+      packet-2-shown 2s linear var(--packets, 1),
+      packet-2 2s var(--packets, 1);
+  }
+}
+@utility packet-back {
+  /* the same legs, towards the network */
+  --packet-from: 100%;
+  --packet-to: 0%;
+}
+@keyframes packet-1 {
+  from {
+    offset-distance: var(--packet-from, 0%);
+    animation-timing-function: cubic-bezier(0.4, 0, 0.7, 1);
+  }
+  40%,
+  to {
+    offset-distance: var(--packet-to, 100%);
+  }
+}
+@keyframes packet-1-shown {
+  from {
+    opacity: 0;
+  }
+  5%,
+  39% {
+    opacity: 1;
+  }
+  40%,
+  to {
+    opacity: 0;
+  }
+}
+@keyframes packet-2 {
+  from,
+  40% {
+    offset-distance: var(--packet-from, 0%);
+    animation-timing-function: cubic-bezier(0.2, 0.4, 0.4, 1);
+  }
+  88%,
+  to {
+    offset-distance: var(--packet-to, 100%);
+  }
+}
+@keyframes packet-2-shown {
+  from,
+  40% {
+    opacity: 0;
+  }
+  41%,
+  82% {
+    opacity: 1;
+  }
+  90%,
+  to {
+    opacity: 0;
+  }
+}
+
 /* Adding a peer: the picked role grows into the top of the next step, and the dialog follows. */
 @utility morph-role {
   view-transition-name: role;
