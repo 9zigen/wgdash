@@ -235,6 +235,7 @@ export function RoutingPage({ state }: { state: AppState }) {
             state={state}
             shown={followed}
             onShow={setFollowed}
+            newLinks={reminders.map((r) => r.key)}
             preview={
               pointed && next && preview
                 ? {

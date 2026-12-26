@@ -9,6 +9,7 @@ import {
   publicIn,
   sitesIn,
   standing,
+  waitsFor,
   withoutInternet,
 } from "@/lib/traffic-paths"
 
@@ -132,6 +133,34 @@ describe("internetOf", () => {
     expect(internetOf(withPeers(peer("jeho", "atios"), off, peer("b", "atios")), atios).open).toBe(true)
     // nobody there yet: the way is open
     expect(internetOf(withPeers(), main).open).toBe(true)
+  })
+})
+
+describe("waitsFor", () => {
+  const split = (id: string, network: string) => peer(id, network, { effective_routing: "split" })
+  const full = peer("full", "main", { effective_routing: "full" })
+  const withPeers = (...peers: Peer[]) => ({ ...state, peers })
+
+  it("names who needs the new config of a new link", () => {
+    const one = withPeers(full, split("hq", "atios"))
+    expect(waitsFor(one, ["atios|main"], main, atios)).toBe("once hq has its new config")
+    expect(waitsFor(one, ["atios|main"], atios, main)).toBe("once hq has its new config")
+    const custom = peer("mac", "main", { effective_routing: "custom" })
+    expect(waitsFor(withPeers(custom, split("hq", "atios")), ["atios|main"], main, atios)).toBe(
+      "once mac and hq have their new config",
+    )
+    const three = withPeers(split("a", "main"), split("b", "main"), split("c", "atios"))
+    expect(waitsFor(three, ["atios|main"], main, atios)).toBe("once 3 devices have their new config")
+  })
+  it("is nothing for other links, or when every device knows the way", () => {
+    expect(waitsFor(withPeers(split("hq", "atios")), [], main, atios)).toBeUndefined()
+    expect(waitsFor(withPeers(split("hq", "atios")), ["atios|knx"], main, atios)).toBeUndefined()
+    expect(waitsFor(withPeers(full), ["atios|main"], main, atios)).toBeUndefined()
+  })
+  it("is part of the summary", () => {
+    expect(describePaths(withPeers(full, split("hq", "atios")), main, ["atios|main"])).toContain(
+      "Can connect to atios. The link with atios works once hq has its new config.",
+    )
   })
 })
 

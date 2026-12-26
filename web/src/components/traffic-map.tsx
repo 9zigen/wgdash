@@ -25,6 +25,7 @@ import {
   sitesIn,
   standing,
   type Standing,
+  waitsFor,
   withoutInternet,
 } from "@/lib/traffic-paths"
 import { cn } from "@/lib/utils"
@@ -52,6 +53,10 @@ const previewOf = (is: Standing) =>
       : is === "back"
         ? "Could then only reply"
         : "Could no longer connect"
+
+/** A link in small text, with room for a finger around it. */
+const textLink =
+  "relative min-h-6 link after:absolute after:-inset-x-2 after:inset-y-0 pointer-coarse:after:-inset-y-2.5"
 
 /** With more unlinked networks than this, they fold into one row; with one more in all, a phone gets a select. */
 const FEW = 3
@@ -135,7 +140,7 @@ interface Line {
   /** Connections that come in from the internet. */
   open?: boolean
   off?: number
-  /** Allowed, but there is nobody to send anything. */
+  /** Allowed, but nobody is there to send anything, or devices don't know the way yet. */
   quiet?: boolean
 }
 
@@ -182,12 +187,15 @@ export function TrafficMap({
   state,
   shown,
   onShow,
+  newLinks,
   preview,
 }: {
   state: AppState
   /** The network to follow. The first one, as long as nobody picked one. */
   shown: string | null
   onShow: (network: string) => void
+  /** Links whose devices may still have the old config, as pairKey writes them. */
+  newLinks: string[]
   /** The network link someone is pointing at, and how the links would be then. */
   preview?: {
     from: string
@@ -240,6 +248,17 @@ export function TrafficMap({
     return () => ro.disconnect()
   }, [measure])
 
+  // While someone only looks at another network, a shorter list must not pull up the page below.
+  const peeking = !!net && net !== picked
+  const tallest = React.useRef(0)
+  React.useLayoutEffect(() => {
+    const map = box.current
+    if (!map) return
+    if (!peeking) map.style.minHeight = ""
+    tallest.current = peeking ? Math.max(tallest.current, map.offsetHeight) : map.offsetHeight
+    if (peeking) map.style.minHeight = `${tallest.current}px`
+  })
+
   // Packets wait until the map is in view, and don't run on when it no longer is.
   const [inView, setInView] = React.useState(false)
   const [seen, setSeen] = React.useState(false)
@@ -262,7 +281,10 @@ export function TrafficMap({
   const ways = nets.map((n) => ({ n, is: standing(links, net, n) }))
   const changed = (n: Network) =>
     preview?.to === n.id ? (gets(standing(links, net, n)) ? ("gained" as const) : ("lost" as const)) : undefined
+  const waits = (n: Network) =>
+    n === net || changed(n) || standing(links, net, n) === "none" ? undefined : waitsFor(state, newLinks, net, n)
   const isPublic = publicIn(state, net).length > 0
+  const others = nets.flatMap((n) => (n === net ? [] : publicIn(state, n).map((p) => `${p.name} (${n.name})`)))
   const internet = internetOf(state, net)
   // By the links as they are: pointing at one takes it out of the pile, but must not unfold the others.
   const closed = ways.filter(({ n }) => standing(state, net, n) === "none")
@@ -280,7 +302,7 @@ export function TrafficMap({
       key: n.id,
       mark: is === "own" ? ("forth" as const) : is === "none" || is === "isolated" ? ("stop" as const) : is,
       change: changed(n),
-      quiet: isEmpty(state, n) || isEmpty(state, net),
+      quiet: isEmpty(state, n) || isEmpty(state, net) || !!waits(n),
     })),
   ]
   if (pile.length > 0) lines.push({ key: "pile", mark: "stop" })
@@ -298,7 +320,7 @@ export function TrafficMap({
     <div
       ref={box}
       // from the top: a longer list on the right must not move the boxes under the mouse
-      className="relative grid gap-y-6 @2xl:grid-cols-[minmax(10rem,15rem)_minmax(3rem,1fr)_auto_minmax(5rem,1.4fr)_minmax(16rem,26rem)] @2xl:items-start"
+      className="relative grid content-start gap-y-6 @2xl:grid-cols-[minmax(10rem,15rem)_minmax(3rem,1fr)_auto_minmax(5rem,1.4fr)_minmax(16rem,26rem)] @2xl:items-start"
     >
       {/* clipped, like the packets: until a new width is measured, old lines would make the page wider */}
       <svg aria-hidden className="pointer-events-none absolute inset-0 size-full overflow-hidden">
@@ -393,106 +415,124 @@ export function TrafficMap({
         </div>
       )}
 
-      <div
-        role="radiogroup"
-        aria-label="Network to follow"
-        className={cn("relative grid gap-2 pl-12 @2xl:pl-0", many && "@max-2xl:hidden")}
-        // not on the way from one network to the next
-        onPointerLeave={() => setPointed(null)}
-      >
-        {nets.map((n) => {
-          const broken = !!internetOf(state, n).fault
-          return (
-            <label
-              key={n.id}
-              data-from={n.id}
-              data-followed={(n.id === net.id && n.id !== picked.id) || undefined}
-              onPointerEnter={(e) => e.pointerType === "mouse" && setPointed(n.id)}
-              // the picked one stays marked while the mouse, or a network link, shows another
-              className="group relative grid cursor-pointer gap-0.5 rounded-xl bg-raised px-3 py-2.5 text-sm has-checked:bg-foreground has-checked:text-background has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-offset-2 has-focus-visible:ring-offset-tint-mint data-followed:bg-background data-followed:inset-ring-2 data-followed:inset-ring-foreground/70"
-            >
-              <input
-                type="radio"
-                name={id}
-                className="sr-only"
-                checked={n.id === picked.id}
-                aria-describedby={`${id}-${n.id}`}
-                onChange={() => onShow(n.id)}
-                onFocus={(e) => e.target.matches(":focus-visible") && setPointed(n.id)}
-                onBlur={() => setPointed(null)}
-              />
-              <span className="flex items-start justify-between gap-2 font-medium">
-                <span className="min-w-0 wrap-anywhere">{n.name}</span>
-                {broken && (
-                  <TriangleAlertIcon
-                    role="img"
-                    aria-label="Internet blocked"
-                    className="mt-0.5 size-4 shrink-0 text-warning-text group-has-checked:text-background"
-                  />
-                )}
-              </span>
-              <span className="font-mono text-xs text-muted-foreground group-has-checked:text-background/80">
-                {n.cidr}
-              </span>
-              <Without state={state} n={n} className="mt-1 group-has-checked:text-background/80" />
-              <span id={`${id}-${n.id}`} hidden>
-                {describePaths(state, n)}
-              </span>
-            </label>
-          )
-        })}
-      </div>
-
-      {many && (
-        // a long list would push what it changes off a small screen
-        <div className="relative grid gap-1.5 pl-12 @2xl:hidden">
-          <Select value={net.id} onValueChange={onShow}>
-            <SelectTrigger
-              data-from={net.id}
-              aria-label="Network to follow"
-              aria-describedby={`${id}-select`}
-              className="w-full data-[size=default]:h-11"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {nets.map((n) => (
-                <SelectItem key={n.id} value={n.id}>
-                  {n.name} <span className="font-mono text-xs text-muted-foreground">{n.cidr}</span>
-                  {internetOf(state, n).fault && (
-                    <TriangleAlertIcon role="img" aria-label="Internet blocked" className="text-warning-text" />
-                  )}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Without state={state} n={net} />
-          <span id={`${id}-select`} hidden>
-            {describePaths(state, net)}
-          </span>
-        </div>
-      )}
-
-      {ready && !ready.down && internet.exit && (
-        // it goes back into the tunnel and leaves from this peer, not from the VPS
-        <span
-          aria-hidden
-          className={cn(
-            "absolute flex size-6 -translate-1/2 items-center justify-center rounded-md bg-background",
-            internet.fault && "text-warning-text",
-          )}
-          style={{
-            left: (ready.vps.x + ready.to.internet.x - GAP) / 2,
-            top: (ready.vps.y + ready.to.internet.y) / 2,
-          }}
+      {/* the VPS goes with the list of networks, whose height stays the same whichever is followed */}
+      <div className="contents @2xl:col-span-3 @2xl:grid @2xl:grid-cols-subgrid @2xl:items-center">
+        <div
+          role="radiogroup"
+          aria-label="Network to follow"
+          className={cn("relative grid gap-2 pl-12 @2xl:pl-0", many && "@max-2xl:hidden")}
+          // not on the way from one network to the next
+          onPointerLeave={() => setPointed(null)}
         >
-          <RouteIcon className="size-3.5" />
-        </span>
-      )}
+          {nets.map((n) => {
+            const broken = !!internetOf(state, n).fault
+            return (
+              <label
+                key={n.id}
+                data-from={n.id}
+                data-followed={(n.id === net.id && n.id !== picked.id) || undefined}
+                onPointerEnter={(e) => e.pointerType === "mouse" && setPointed(n.id)}
+                // the picked one stays marked while the mouse, or a network link, shows another
+                className="group relative grid cursor-pointer gap-0.5 rounded-xl bg-raised px-3 py-2.5 text-sm has-checked:bg-foreground has-checked:text-background has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-offset-2 has-focus-visible:ring-offset-tint-mint data-followed:bg-background data-followed:inset-ring-2 data-followed:inset-ring-foreground/70"
+              >
+                <input
+                  type="radio"
+                  name={id}
+                  className="sr-only"
+                  checked={n.id === picked.id}
+                  aria-describedby={`${id}-${n.id}`}
+                  onChange={() => onShow(n.id)}
+                  onFocus={(e) => e.target.matches(":focus-visible") && setPointed(n.id)}
+                  onBlur={() => setPointed(null)}
+                />
+                <span className="flex items-start justify-between gap-2 font-medium">
+                  <span className="min-w-0 wrap-anywhere">{n.name}</span>
+                  {broken && (
+                    <TriangleAlertIcon
+                      role="img"
+                      aria-label="Internet blocked"
+                      className="mt-0.5 size-4 shrink-0 text-warning-text group-has-checked:text-background"
+                    />
+                  )}
+                </span>
+                <span className="font-mono text-xs text-muted-foreground group-has-checked:text-background/80">
+                  {n.cidr}
+                </span>
+                <Without state={state} n={n} className="mt-1 group-has-checked:text-background/80" />
+                <span id={`${id}-${n.id}`} hidden>
+                  {describePaths(state, n, newLinks)}
+                </span>
+              </label>
+            )
+          })}
+        </div>
 
-      <div className="relative flex items-center gap-3 @2xl:col-start-3 @2xl:flex-col @2xl:gap-1.5 @2xl:self-center @2xl:pt-5.5">
-        <Tile icon={ServerIcon} data-hub="" />
-        <span className="text-xs font-medium">VPS</span>
+        {many && (
+          // a long list would push what it changes off a small screen
+          <div className="relative grid gap-1.5 pl-12 @2xl:hidden">
+            <Select value={net.id} onValueChange={onShow}>
+              <SelectTrigger
+                data-from={net.id}
+                aria-label="Network to follow"
+                aria-describedby={`${id}-select`}
+                className="w-full data-[size=default]:h-11"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {nets.map((n) => (
+                  <SelectItem key={n.id} value={n.id} className="pointer-coarse:min-h-11">
+                    {n.name} <span className="font-mono text-xs text-muted-foreground">{n.cidr}</span>
+                    {internetOf(state, n).fault && (
+                      <TriangleAlertIcon role="img" aria-label="Internet blocked" className="text-warning-text" />
+                    )}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Without state={state} n={net} />
+            {/* the list would show it at once; a closed select hides it */}
+            {nets
+              .filter((n) => n !== net && internetOf(state, n).fault)
+              .map((n) => (
+                <span key={n.id} className="flex items-center gap-1 text-xs text-warning-text">
+                  <TriangleAlertIcon className="size-3.5 shrink-0" aria-hidden />
+                  <button
+                    type="button"
+                    className={cn(textLink, "text-left wrap-anywhere")}
+                    onClick={() => onShow(n.id)}
+                  >
+                    Internet blocked in {n.name}
+                  </button>
+                </span>
+              ))}
+            <span id={`${id}-select`} hidden>
+              {describePaths(state, net, newLinks)}
+            </span>
+          </div>
+        )}
+
+        {ready && !ready.down && internet.exit && (
+          // it goes back into the tunnel and leaves from this peer, not from the VPS
+          <span
+            aria-hidden
+            className={cn(
+              "absolute flex size-6 -translate-1/2 items-center justify-center rounded-md bg-background",
+              internet.fault && "text-warning-text",
+            )}
+            style={{
+              left: (ready.vps.x + ready.to.internet.x - GAP) / 2,
+              top: (ready.vps.y + ready.to.internet.y) / 2,
+            }}
+          >
+            <RouteIcon className="size-3.5" />
+          </span>
+        )}
+
+        <div className="relative flex items-center gap-3 @2xl:col-start-3 @2xl:flex-col @2xl:gap-1.5 @2xl:pt-5.5">
+          <Tile icon={ServerIcon} data-hub="" />
+          <span className="text-xs font-medium">VPS</span>
+        </div>
       </div>
 
       <ul
@@ -513,14 +553,14 @@ export function TrafficMap({
                 {internet.fault.peer && (
                   <button
                     type="button"
-                    className="min-h-6 link"
+                    className={textLink}
                     onClick={() => dialogs.open({ peer: internet.fault?.peer })}
                   >
                     Edit {internet.fault.peer.name}
                   </button>
                 )}
                 {internet.fault.settings && (
-                  <button type="button" className="min-h-6 link" onClick={() => (location.hash = "settings")}>
+                  <button type="button" className={textLink} onClick={() => (location.hash = "settings")}>
                     Open Settings
                   </button>
                 )}
@@ -533,24 +573,17 @@ export function TrafficMap({
             )
           }
         >
-          {nets.flatMap((n) =>
-            publicIn(state, n).map((p) => (
-              // those of other networks stay, so that nothing moves, but not as if they were this one's
-              <li key={p.id} className={cn("grid gap-1 not-first:mt-1.5", n !== net && "text-muted-foreground")}>
+          {[
+            ...publicIn(state, net).map((p) => (
+              <li key={p.id} className="grid gap-1 not-first:mt-1.5">
                 {/* above its addresses, so that nobody takes it for those of the next peer */}
-                <span>
-                  Reaches {p.name}
-                  {n !== net && ` in ${n.name}`} at
-                </span>
+                <span>Open from the internet: {p.name}</span>
                 <span className="flex flex-wrap gap-1">
                   {publicOf(p).map((address) => (
                     <Badge
                       key={address}
-                      variant={n === net ? "public" : "outline"}
-                      className={cn(
-                        "h-auto max-w-full font-mono wrap-anywhere whitespace-normal",
-                        n !== net && "text-muted-foreground",
-                      )}
+                      variant="public"
+                      className="h-auto max-w-full font-mono wrap-anywhere whitespace-normal"
                     >
                       {address}
                     </Badge>
@@ -558,7 +591,15 @@ export function TrafficMap({
                 </span>
               </li>
             )),
-          )}
+            // those of other networks in one line, as this one has nothing to do with them
+            ...(others.length > 0
+              ? [
+                  <li key="others" className="wrap-anywhere text-muted-foreground not-first:mt-1.5">
+                    {isPublic ? "In other networks" : "Open from the internet"}: {others.join(", ")}
+                  </li>,
+                ]
+              : []),
+          ]}
         </Goal>
         {visible.map(({ n, is }) => (
           <Goal
@@ -577,7 +618,7 @@ export function TrafficMap({
               changed(n)
                 ? `${previewOf(is)}${preview?.noticed ? "" : ", but no peer would notice"}`
                 : !isEmpty(state, n) || is === "none"
-                  ? STANDING[is]
+                  ? [STANDING[is], waits(n)].filter(Boolean).join(", ")
                   : n === net
                     ? "No active peers"
                     : `${STANDING[is]}, but it has no active peers`
@@ -607,7 +648,7 @@ export function TrafficMap({
             says={
               <button
                 type="button"
-                className="min-h-6 link"
+                className={textLink}
                 aria-expanded={unfolded}
                 onClick={() => setUnfolded(!unfolded)}
               >

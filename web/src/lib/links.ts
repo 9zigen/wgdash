@@ -67,6 +67,12 @@ function reimportHint(peers: Device[], network: string, everyName = false): stri
   return hints.join(" ")
 }
 
+/** The devices that need a new config, or a longer list of their own, before a new link works for them. */
+export const lateFor = <P extends Device>(peers: P[], a: string, b: string) =>
+  peers.filter(
+    (p) => p.enabled && [a, b].includes(p.network_id) && (learnsRoutes(p) || p.effective_routing === "custom"),
+  )
+
 /** What is left to do when networks a and b were just linked. */
 export function newRoutesHint(peers: Device[], a: string, b: string, everyName = false): string {
   return reimportHint(

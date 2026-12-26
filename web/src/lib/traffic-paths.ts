@@ -1,7 +1,7 @@
 import type { AppState, Network, Peer } from "@/lib/api"
 import { type Way, wayOf } from "@/lib/access"
 import { listText } from "@/lib/format"
-import { allows, type Links } from "@/lib/links"
+import { allows, lateFor, type Links, pairKey } from "@/lib/links"
 
 // Where the traffic of a whole network can go: the internet, its own peers, and the other networks with
 // the LANs behind their peers. This is what the VPS does; a peer's own AllowedIPs can leave things out.
@@ -88,8 +88,20 @@ export function internetOf(state: State, n: Network): Internet {
   }
 }
 
+/**
+ * What traffic over a link still waits for, if it is one of the new ones (as pairKey writes them), whose
+ * devices may have the old config.
+ */
+export function waitsFor(state: Pick<State, "peers">, newLinks: string[], a: Network, b: Network): string | undefined {
+  if (!newLinks.includes(pairKey(a.id, b.id))) return
+  const late = lateFor(state.peers, a.id, b.id).map((p) => p.name)
+  if (!late.length) return
+  const who = late.length > 2 ? `${late.length} devices` : listText(late)
+  return `once ${who} ${late.length > 1 ? "have their" : "has its"} new config`
+}
+
 /** What the map shows for a network, in words. */
-export function describePaths(state: State & Links, n: Network): string {
+export function describePaths(state: State & Links, n: Network, newLinks: string[] = []): string {
   const others = (...ways: Standing[]) =>
     state.networks.filter((o) => o.id !== n.id && ways.includes(standing(state, n, o))).map((o) => o.name)
   const [to, back] = [others("both", "forth"), others("back")]
@@ -106,6 +118,10 @@ export function describePaths(state: State & Links, n: Network): string {
     internet.fault ? `Internet ${how}.` : `Internet: ${how}.`,
     to.length > 0 && `Can connect to ${listText(to)}.`,
     back.length > 0 && `Can only reply to ${listText(back)}.`,
+    ...state.networks.map((o) => {
+      const wait = o.id !== n.id && standing(state, n, o) !== "none" && waitsFor(state, newLinks, n, o)
+      return wait && `The link with ${o.name} works ${wait}.`
+    }),
     lans.length > 0 && `Reaches the LANs behind ${listText(lans)}.`,
     n.isolate && "Its peers can't reach each other.",
     open.length > 0 && `The internet can reach ${listText(open)}.`,
