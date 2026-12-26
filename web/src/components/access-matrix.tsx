@@ -86,6 +86,22 @@ export const clearOfHeader = "[&_button]:scroll-mt-[calc(var(--app-header,0px)+0
 /** With more peers than this, the table gets a scroll area of its own. */
 const MANY = 12
 
+/**
+ * Lights up the column under the mouse; the row does it with :hover. It goes past React, as the
+ * mouse crosses many marks a second and each one would render the whole table again.
+ */
+function lightColumn(e: React.PointerEvent<HTMLTableElement>) {
+  if (e.pointerType !== "mouse") return
+  const cell = (e.target as Element).closest<HTMLTableCellElement>("td, th")
+  // the name of a network lies across all columns: on the way over it, the column stays lit
+  if (!cell || cell.scope === "rowgroup" || cell.hasAttribute("data-lit")) return
+  clearColumn(e.currentTarget)
+  const col = cell.dataset.col
+  if (col) e.currentTarget.querySelectorAll(`[data-col="${col}"]`).forEach((c) => c.setAttribute("data-lit", ""))
+}
+const clearColumn = (table: HTMLTableElement) =>
+  table.querySelectorAll("[data-lit]").forEach((c) => c.removeAttribute("data-lit"))
+
 /** Who can open connections to whom, where each peer's internet goes, and what is public. */
 export function AccessMatrix({
   state,
@@ -109,8 +125,8 @@ export function AccessMatrix({
   const peers = state.networks.flatMap((n) => state.peers.filter((p) => p.enabled && p.network_id === n.id))
   const startsNet = (i: number) => i > 0 && peers[i - 1].network_id !== peers[i].network_id
   // Names and headings stay in view while the table scrolls: a mark means nothing without them. They
-  // are opaque for that, so the highlight goes on top.
-  const lit = "after:pointer-events-none after:absolute after:inset-0 after:bg-chip"
+  // are opaque for that, so the highlight goes on top. It never fades: a trail behind the mouse looks slow.
+  const onTop = "after:pointer-events-none after:absolute after:inset-0"
   const names = cn(
     "sticky left-0 z-10",
     behindNames,
@@ -127,7 +143,6 @@ export function AccessMatrix({
   const grid = React.useRef<HTMLTableElement>(null)
   // by id, so the answer follows its peers when the list changes
   const [asked, setAsked] = React.useState<[string, string] | null>(null)
-  const [over, setOver] = React.useState<[number, number] | null>(null)
   const [cursor, setCursor] = React.useState<[number, number]>([0, 1])
   if (!peers.length) return null
 
@@ -174,7 +189,8 @@ export function AccessMatrix({
             ref={grid}
             aria-label="Access matrix"
             className="[&_td:first-child]:pl-0 [&_th:first-child]:pl-0"
-            onPointerLeave={() => setOver(null)}
+            onPointerOver={lightColumn}
+            onPointerLeave={(e) => clearColumn(e.currentTarget)}
           >
             <TableHeader className="sticky top-0 z-20">
               {named && (
@@ -208,11 +224,12 @@ export function AccessMatrix({
                   <TableHead
                     key={p.id}
                     scope="col"
+                    data-col={j}
                     className={cn(
                       headings,
-                      "w-10 px-1 text-center transition-colors",
+                      onTop,
+                      "w-10 px-1 text-center data-lit:text-foreground data-lit:after:bg-chip",
                       startsNet(j) && netLine,
-                      over?.[1] === j && cn(lit, "text-foreground"),
                     )}
                   >
                     <Tooltip>
@@ -250,10 +267,14 @@ export function AccessMatrix({
                   (row, i) =>
                     row.network_id === g.net.id && (
                       <React.Fragment key={row.id}>
-                        <TableRow className={cn("hover:bg-transparent", over?.[0] === i && "bg-chip hover:bg-chip")}>
+                        <TableRow className="group/row transition-none hover:bg-chip">
                           <th
                             scope="row"
-                            className={cn(names, "p-2 pl-0 text-left align-middle", over?.[0] === i && lit)}
+                            className={cn(
+                              names,
+                              onTop,
+                              "p-2 pl-0 text-left align-middle group-hover/row:after:bg-chip",
+                            )}
                           >
                             <div className={cn("font-medium", named && "pl-2")}>{row.name}</div>
                           </th>
@@ -262,11 +283,8 @@ export function AccessMatrix({
                               return (
                                 <TableCell
                                   key={col.id}
-                                  className={cn(
-                                    "px-1 text-center",
-                                    startsNet(j) && netLine,
-                                    over?.[1] === j && "bg-chip",
-                                  )}
+                                  data-col={j}
+                                  className={cn("px-1 text-center data-lit:bg-chip", startsNet(j) && netLine)}
                                 >
                                   <span className="text-muted-foreground">·</span>
                                 </TableCell>
@@ -286,12 +304,8 @@ export function AccessMatrix({
                             return (
                               <TableCell
                                 key={col.id}
-                                className={cn(
-                                  "px-1 text-center transition-colors",
-                                  startsNet(j) && netLine,
-                                  over?.[1] === j && "bg-chip",
-                                )}
-                                onPointerEnter={(e) => e.pointerType === "mouse" && setOver([i, j])}
+                                data-col={j}
+                                className={cn("px-1 text-center data-lit:bg-chip", startsNet(j) && netLine)}
                               >
                                 <button
                                   type="button"
