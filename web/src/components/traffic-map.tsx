@@ -1,5 +1,6 @@
 import * as React from "react"
 import {
+  ClockIcon,
   GlobeIcon,
   HouseIcon,
   NetworkIcon,
@@ -144,17 +145,21 @@ interface Line {
   quiet?: boolean
 }
 
-const lineTone = ({ mark, change, open }: Line) =>
+/** For lines that nothing gets through. Opaque, like the others: they share a stretch where the map runs down. */
+const FAINT = "text-[color-mix(in_oklab,var(--foreground)_55%,var(--tint-mint))]"
+
+const lineTone = ({ mark, change, open, quiet }: Line) =>
   change === "gained"
     ? "text-success-text"
     : change === "lost"
       ? "text-warning-text"
       : open
         ? "text-public-text"
-        : mark === "stop"
-          ? "text-foreground/55"
-          : // opaque, as the lines share a stretch where the map runs down
-            "text-muted-foreground"
+        : mark === "stop" || quiet
+          ? FAINT
+          : "text-muted-foreground"
+
+const rank = ({ mark, quiet }: Line) => (mark === "stop" ? 0 : quiet ? 1 : 2)
 
 function Packet({ path, leg, back, tone }: { path: string; leg: 1 | 2; back?: boolean; tone?: string }) {
   return (
@@ -248,15 +253,19 @@ export function TrafficMap({
     return () => ro.disconnect()
   }, [measure])
 
-  // While someone only looks at another network, a shorter list must not pull up the page below.
-  const peeking = !!net && net !== picked
-  const tallest = React.useRef(0)
+  // Looking at other networks must not move the page below up and down: the map stays as tall as it got,
+  // until another one is picked, or its width or what it shows changes.
+  const hold = React.useRef<{ scene: unknown[]; height: number }>({ scene: [], height: 0 })
   React.useLayoutEffect(() => {
     const map = box.current
     if (!map) return
-    if (!peeking) map.style.minHeight = ""
-    tallest.current = peeking ? Math.max(tallest.current, map.offsetHeight) : map.offsetHeight
-    if (peeking) map.style.minHeight = `${tallest.current}px`
+    const scene = [picked?.id, unfolded, state, map.offsetWidth]
+    if (scene.some((x, i) => x !== hold.current.scene[i])) {
+      map.style.minHeight = ""
+      hold.current = { scene, height: 0 }
+    }
+    hold.current.height = Math.max(hold.current.height, map.offsetHeight)
+    map.style.minHeight = `${hold.current.height}px`
   })
 
   // Packets wait until the map is in view, and don't run on when it no longer is.
@@ -334,9 +343,9 @@ export function TrafficMap({
           )}
         {ready && (
           <>
-            {/* what stops goes below what gets through */}
+            {/* what stops goes below what is only allowed, and that below what gets through */}
             {[...lines]
-              .sort((a, b) => Number(b.mark === "stop") - Number(a.mark === "stop"))
+              .sort((a, b) => rank(a) - rank(b))
               .map((l) => {
                 const d = wayOut(ready, l.key, l.off, l.open)
                 const solid = goes(l.mark)
@@ -348,7 +357,7 @@ export function TrafficMap({
                       d={d}
                       className={cn("fill-none stroke-current", (solid || l.open) && "animate-draw")}
                       style={{ animationDelay: "120ms" }}
-                      strokeWidth={l.mark === "stop" ? 1.5 : 2}
+                      strokeWidth={l.mark === "stop" || (l.quiet && !l.change) ? 1.5 : 2}
                       {...(solid || l.open ? { pathLength: 1, strokeDasharray: "1 1" } : { strokeDasharray: "4 4" })}
                     />
                     {!l.open && (
@@ -383,8 +392,11 @@ export function TrafficMap({
               d={wayIn(ready, net.id)}
               pathLength={1}
               strokeDasharray="1 1"
-              className="animate-draw fill-none stroke-muted-foreground"
-              strokeWidth={2}
+              className={cn(
+                "animate-draw fill-none stroke-current",
+                sends || answers ? "text-muted-foreground" : FAINT,
+              )}
+              strokeWidth={sends || answers ? 2 : 1.5}
             />
           </>
         )}
@@ -492,20 +504,23 @@ export function TrafficMap({
             </Select>
             <Without state={state} n={net} />
             {/* the list would show it at once; a closed select hides it */}
-            {nets
-              .filter((n) => n !== net && internetOf(state, n).fault)
-              .map((n) => (
-                <span key={n.id} className="flex items-center gap-1 text-xs text-warning-text">
-                  <TriangleAlertIcon className="size-3.5 shrink-0" aria-hidden />
-                  <button
-                    type="button"
-                    className={cn(textLink, "text-left wrap-anywhere")}
-                    onClick={() => onShow(n.id)}
-                  >
-                    Internet blocked in {n.name}
-                  </button>
-                </span>
-              ))}
+            {/* apart enough that the room for a finger around them doesn't overlap */}
+            <div className="mt-1.5 grid gap-1.5 empty:hidden pointer-coarse:gap-5">
+              {nets
+                .filter((n) => n !== net && internetOf(state, n).fault)
+                .map((n) => (
+                  <span key={n.id} className="flex items-center gap-1 text-xs text-warning-text">
+                    <TriangleAlertIcon className="size-3.5 shrink-0" aria-hidden />
+                    <button
+                      type="button"
+                      className={cn(textLink, "text-left wrap-anywhere")}
+                      onClick={() => onShow(n.id)}
+                    >
+                      Internet blocked in {n.name}
+                    </button>
+                  </span>
+                ))}
+            </div>
             <span id={`${id}-select`} hidden>
               {describePaths(state, net, newLinks)}
             </span>
@@ -618,7 +633,14 @@ export function TrafficMap({
               changed(n)
                 ? `${previewOf(is)}${preview?.noticed ? "" : ", but no peer would notice"}`
                 : !isEmpty(state, n) || is === "none"
-                  ? [STANDING[is], waits(n)].filter(Boolean).join(", ")
+                  ? waits(n)
+                    ? // still allowed, so the clock belongs to what it waits for
+                      [
+                        `${STANDING[is]}, `,
+                        <ClockIcon key="clock" className="mr-1 inline size-3.5 align-[-0.2em]" aria-hidden />,
+                        waits(n),
+                      ]
+                    : STANDING[is]
                   : n === net
                     ? "No active peers"
                     : `${STANDING[is]}, but it has no active peers`
@@ -722,7 +744,7 @@ function Goal({
               onClick={onFollow}
               className={cn(
                 "relative rounded-sm text-left font-medium wrap-anywhere underline-offset-4 outline-none after:absolute after:-inset-1 focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:after:-inset-3",
-                followed ? "cursor-default" : "hover:underline",
+                followed ? "cursor-default" : "underline decoration-current/35 hover:decoration-current",
                 dim && "text-muted-foreground",
               )}
             >
