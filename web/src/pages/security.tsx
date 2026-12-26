@@ -1,9 +1,20 @@
 import * as React from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { CheckIcon, KeyRoundIcon, LogOutIcon, SmartphoneIcon, Trash2Icon, XIcon } from "lucide-react"
+import {
+  CheckIcon,
+  KeyRoundIcon,
+  Loader2Icon,
+  LockIcon,
+  LockOpenIcon,
+  LogOutIcon,
+  SmartphoneIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react"
 import { toast } from "sonner"
 
 import { useConfirm } from "@/components/confirm"
+import { Fingerprint } from "@/components/https-moved"
 import { Field, SwitchRow } from "@/components/field"
 import { usePasswordPrompt } from "@/components/password-prompt"
 import { QrCode } from "@/components/qr-code"
@@ -24,8 +35,17 @@ import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { api, type AppState, type Security, useApiMutation, useSecurity } from "@/lib/api"
+import {
+  api,
+  type AppState,
+  type HttpsInfo,
+  type HttpsResult,
+  type Security,
+  useApiMutation,
+  useSecurity,
+} from "@/lib/api"
 import { toList } from "@/lib/format"
+import { setMoved } from "@/lib/moved"
 import { passkeysSupported, registerPasskey } from "@/lib/webauthn"
 
 const when = (ts: number) => (ts ? new Date(ts * 1000).toLocaleString() : "never")
@@ -425,6 +445,228 @@ function PasskeysCard({ sec }: { sec: Security }) {
   )
 }
 
+// ----------------------------------------------------------------------------- HTTPS
+
+type HttpsMode = "off" | "self" | "auto"
+
+const isHostname = (s: string) => !!s && !/^[\d.]+$/.test(s) && !s.includes(":")
+
+// What HTTPS was the last time this page showed it, to tell "just turned on" from "was on already".
+let lastTls: string | undefined
+const SEEN_SECURE = "wgdash-seen-https"
+
+function CertDetails({ https }: { https: HttpsInfo }) {
+  const c = https.cert
+  if (!c) return null
+  const days = Math.floor((c.not_after * 1000 - Date.now()) / 86_400_000)
+  return (
+    <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[auto_minmax(0,1fr)]">
+      <dt className="text-muted-foreground">Issued by</dt>
+      <dd>{c.self_signed ? "wgdash itself (self-signed)" : c.issuer}</dd>
+      <dt className="text-muted-foreground">Covers</dt>
+      <dd className="font-mono text-xs leading-relaxed break-words">{c.names.join(", ")}</dd>
+      <dt className="text-muted-foreground">Valid until</dt>
+      <dd>
+        {new Date(c.not_after * 1000).toLocaleDateString()} ({days} days).{" "}
+        {c.self_signed ? "A new one is made before it runs out." : "Renewed automatically."}
+      </dd>
+      <dt className="text-muted-foreground">SHA‑256 fingerprint</dt>
+      <dd>
+        <Fingerprint value={c.fingerprint} />
+      </dd>
+    </dl>
+  )
+}
+
+function HttpsCard({ state, sec }: { state: AppState; sec: Security }) {
+  const ask = usePasswordPrompt()
+  const current: HttpsMode = sec.tls || "off"
+  const [mode, setMode] = React.useState<HttpsMode>(current)
+  const endpoint = state.settings.endpoint
+  const named = isHostname(endpoint)
+  const access = state.settings.dashboard_access
+  const save = useApiMutation((password?: string) => api<HttpsResult>("PUT", "/api/https", { mode, password }), {
+    onSuccess: (r) => {
+      const res = r as HttpsResult
+      // this page's own address just moved between HTTP and HTTPS, and nothing here can load any more:
+      // the whole app gives way to where to go, and what to check there
+      if (res.reopen)
+        setMoved({
+          reopen: res.reopen,
+          reason: "https",
+          fingerprint: res.fingerprint,
+          warns: res.https?.mode === "auto" ? "maybe" : "always",
+          signedOut: res.signed_out,
+        })
+      else if (res.ok)
+        toast.success(
+          mode === "off" ? "HTTPS is off" : "HTTPS is on",
+          current === "off" ? { description: "Every other session was signed out." } : undefined,
+        )
+    },
+  })
+  const on = current !== "off"
+  // The lock closes once, when there is something to mark: HTTPS was just turned on from this page,
+  // or this is the first time this browser reaches the dashboard over HTTPS.
+  const [closing] = React.useState(() => {
+    let firstSecure = false
+    try {
+      firstSecure = sec.secure && !localStorage.getItem(SEEN_SECURE)
+      if (sec.secure) localStorage.setItem(SEEN_SECURE, "1")
+    } catch {
+      // private mode: no first visit to mark
+    }
+    return on && (lastTls === "" || firstSecure)
+  })
+  React.useEffect(() => {
+    lastTls = sec.tls
+  }, [sec.tls])
+  // A certificate that was being requested has arrived (or not): say so, the admin may be looking elsewhere.
+  const wasPending = React.useRef(false)
+  const pending = !!sec.https?.pending
+  const cert = sec.https?.cert
+  React.useEffect(() => {
+    if (wasPending.current && !pending && cert && !cert.self_signed)
+      toast.success("The Let's Encrypt certificate is in place", {
+        description: `Valid until ${new Date(cert.not_after * 1000).toLocaleDateString()}, and renewed automatically.`,
+      })
+    wasPending.current = pending
+  }, [pending, cert])
+
+  const submit = async () => {
+    let password: string | undefined
+    // taking encryption away from an address asks for the password, like turning two-factor codes off
+    if (current !== "off" && (mode === "off" || (current === "self" && mode === "auto"))) {
+      const answer = await ask(
+        mode === "off"
+          ? {
+              title: "Turn HTTPS off?",
+              description:
+                current === "auto"
+                  ? "The password and everything you do here will travel unencrypted. A browser that used the Let's Encrypt address refuses plain HTTP on that name for up to a day."
+                  : "The password and everything you do here will travel unencrypted on every address except localhost.",
+              confirm: "Turn HTTPS off",
+            }
+          : {
+              title: "Switch to Let's Encrypt?",
+              description:
+                "The VPN addresses go back to plain HTTP: a public certificate cannot name them. Port 443 keeps HTTPS.",
+              confirm: "Switch",
+            },
+      )
+      if (!answer) return
+      password = answer
+    }
+    save.mutate(password, { onError: (e) => toast.error(e.message) })
+  }
+
+  const https = sec.https
+  return (
+    <Card tone="stone">
+      <form
+        className="contents"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void submit()
+        }}
+      >
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            {on ? (
+              <LockIcon className={closing ? "size-4 animate-lock" : "size-4"} />
+            ) : (
+              <LockOpenIcon className="size-4" />
+            )}{" "}
+            HTTPS
+            <Badge variant={on ? "success" : "outline"} className="ml-auto">
+              {on ? "On" : "Off"}
+            </Badge>
+          </CardTitle>
+          <CardDescription>
+            Encrypts the dashboard between your browser and this server. Localhost stays on plain HTTP: an SSH tunnel or
+            a proxy encrypts that part.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-4">
+          <div className="grid gap-2">
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              value={mode}
+              onValueChange={(v) => v && setMode(v as HttpsMode)}
+              className="w-full"
+              aria-label="HTTPS certificate"
+            >
+              <ToggleGroupItem value="off">Off</ToggleGroupItem>
+              <ToggleGroupItem value="self">Self-signed</ToggleGroupItem>
+              <ToggleGroupItem value="auto" disabled={!named}>
+                Let's Encrypt
+              </ToggleGroupItem>
+            </ToggleGroup>
+            <p className="text-sm text-muted-foreground">
+              {mode === "off" &&
+                "Plain HTTP. Enough through an SSH tunnel, or for VPN peers: the tunnel encrypts their traffic already."}
+              {mode === "self" &&
+                "A certificate wgdash makes itself. It works on every address, the VPN ones included. Your browser warns once: check the fingerprint it shows before you accept."}
+              {mode === "auto" && (
+                <>
+                  A certificate browsers trust, for <span className="font-mono text-foreground">{endpoint}</span>, on
+                  port 443. It needs access set to Internet, the name pointing to this server, and port 443 reachable.
+                  The VPN addresses stay on plain HTTP. Choosing it accepts the{" "}
+                  <a
+                    className="underline underline-offset-2"
+                    href="https://letsencrypt.org/repository/"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Let's Encrypt Subscriber Agreement
+                  </a>
+                  .
+                </>
+              )}
+              {!named && " Let's Encrypt needs a hostname as the public endpoint (Settings), not an IP address."}
+            </p>
+          </div>
+          {https?.mode === "auto" && mode === "auto" && access !== "public" && (
+            <Alert>
+              <AlertDescription>
+                Not in use yet: set access to Internet below. Until then the VPN addresses stay on plain HTTP.
+              </AlertDescription>
+            </Alert>
+          )}
+          {https?.mode === "auto" && mode === "auto" && access === "public" && !https.cert && (
+            <Alert variant={https.error ? "destructive" : "default"}>
+              {https.pending && !https.error && <Loader2Icon className="animate-spin" />}
+              <AlertDescription>
+                {https.error
+                  ? `No certificate yet: ${https.error}`
+                  : https.pending
+                    ? "Requesting the certificate from Let's Encrypt…"
+                    : "No certificate yet. It is requested on the first visit to the HTTPS address."}{" "}
+                {!https.pending && "Meanwhile port 443 answers with the self-signed certificate."}
+              </AlertDescription>
+            </Alert>
+          )}
+          {https?.mode === "self" && mode === "self" && !https.cert && (
+            <Alert>
+              <AlertDescription>
+                Not in use yet: the dashboard is on localhost only. Set access to VPN peers or Internet below, and the
+                certificate is made for those addresses.
+              </AlertDescription>
+            </Alert>
+          )}
+          {https && https.mode === mode && <CertDetails https={https} />}
+        </CardContent>
+        <CardFooter className="justify-end">
+          <Button type="submit" disabled={save.isPending || mode === current}>
+            Save
+          </Button>
+        </CardFooter>
+      </form>
+    </Card>
+  )
+}
+
 // ----------------------------------------------------------------------------- reachability
 
 const ACCESS_HELP = {
@@ -511,13 +753,7 @@ function AccessCard({ state, sec }: { state: AppState; sec: Security }) {
                   Address: <span className="font-mono text-foreground">{vpnUrls.join(", ")}</span>.
                 </>
               )}
-              {!sec.tls && (
-                <>
-                  {" "}
-                  “Internet” needs built-in HTTPS: set <span className="font-mono">WGDASH_TLS=auto</span> in{" "}
-                  <span className="font-mono">/etc/default/wgdash</span> and restart wgdash.
-                </>
-              )}
+              {!sec.tls && " “Internet” needs HTTPS: turn it on under HTTPS first."}
             </p>
           </div>
           <Field
@@ -644,11 +880,14 @@ export function SecurityPage({ state }: { state: AppState }) {
         <TwoFactorCard sec={sec} />
         <PasskeysCard sec={sec} />
       </div>
-      <AccessCard
-        key={`${state.settings.dashboard_access}|${state.settings.access_allow.join()}`}
-        state={state}
-        sec={sec}
-      />
+      <div className="grid gap-6">
+        <HttpsCard key={sec.tls} state={state} sec={sec} />
+        <AccessCard
+          key={`${state.settings.dashboard_access}|${state.settings.access_allow.join()}`}
+          state={state}
+          sec={sec}
+        />
+      </div>
       <div className="lg:col-span-2">
         <ActivityCard sec={sec} />
       </div>

@@ -18,13 +18,17 @@ import (
 )
 
 const (
-	maxAttempts   = 10
-	attemptWindow = 5 * time.Minute
-	challengeTTL  = 5 * time.Minute
-	maxChallenges = 500
-	maxSignIns    = 100
-	totpSetupTTL  = 15 * time.Minute
-	recoveryCodes = 8
+	maxAttempts = 10
+	// maxAttemptsAll bounds sign-in attempts from all internet addresses together, so that an
+	// attacker with many addresses cannot guess faster than one with a single address could in
+	// ten places. Loopback (the SSH tunnel) and private addresses (VPN peers) are not counted.
+	maxAttemptsAll = 100
+	attemptWindow  = 5 * time.Minute
+	challengeTTL   = 5 * time.Minute
+	maxChallenges  = 500
+	maxSignIns     = 100
+	totpSetupTTL   = 15 * time.Minute
+	recoveryCodes  = 8
 )
 
 // ------------------------------------------------------------------ client address
@@ -110,8 +114,30 @@ func (s *Server) guard(h http.Handler) http.Handler {
 
 // ------------------------------------------------------------------ attempts and sign-in log
 
+// rateKey is what sign-in attempts are counted by: the address, or for IPv6 its /64, because one
+// customer usually holds a whole /64 and could otherwise use a new address for every guess.
+func rateKey(ip string) (key string, internet bool) {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip, false
+	}
+	a = a.Unmap().WithZone("")
+	internet = !a.IsLoopback() && !a.IsPrivate() && !a.IsLinkLocalUnicast()
+	if a.Is6() {
+		if p, err := a.Prefix(64); err == nil {
+			return p.String(), internet
+		}
+	}
+	return a.String(), internet
+}
+
 // attempt records a sign-in attempt for ip and reports whether it may proceed.
 func (s *Server) attempt(ip string) bool {
+	ip, internet := rateKey(ip)
+	return s.attemptKey(ip, internet)
+}
+
+func (s *Server) attemptKey(ip string, internet bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
@@ -130,12 +156,26 @@ func (s *Server) attempt(ip string) bool {
 		s.fails[ip] = recent
 		return false
 	}
+	if internet {
+		all := s.failsAll[:0]
+		for _, t := range s.failsAll {
+			if now.Sub(t) < attemptWindow {
+				all = append(all, t)
+			}
+		}
+		s.failsAll = all
+		if len(all) >= maxAttemptsAll {
+			return false
+		}
+		s.failsAll = append(s.failsAll, now)
+	}
 	// counted before it is checked, so parallel requests cannot outrun the limit
 	s.fails[ip] = append(recent, now)
 	return true
 }
 
 func (s *Server) clearAttempts(ip string) {
+	ip, _ = rateKey(ip)
 	s.mu.Lock()
 	delete(s.fails, ip)
 	s.mu.Unlock()
@@ -219,7 +259,18 @@ func (s *Server) newChallenge(kind string) (string, bool) {
 		}
 	}
 	if len(s.challenges) >= maxChallenges {
-		return "", false
+		// Sign-in challenges cost nothing to ask for, so a flood of them must not keep the admin
+		// out: the oldest one goes. Challenges of a signed-in admin (adding a passkey) stay.
+		oldest := ""
+		for k, c := range s.challenges {
+			if c.kind == "login" && (oldest == "" || c.exp.Before(s.challenges[oldest].exp)) {
+				oldest = k
+			}
+		}
+		if oldest == "" {
+			return "", false
+		}
+		delete(s.challenges, oldest)
 	}
 	ch := auth.NewChallenge()
 	s.challenges[ch] = challenge{kind: kind, exp: now.Add(challengeTTL)}
@@ -343,6 +394,11 @@ func (s *Server) passkeyLoginOptions(w http.ResponseWriter, r *http.Request) {
 		deny(w, 404, "No passkey is registered for "+rp+".", nil)
 		return
 	}
+	// counted apart from the sign-in itself: asking is not a guess, but nobody needs to ask often
+	if key, _ := rateKey(s.clientIP(r)); !s.attemptKey("challenge "+key, false) {
+		deny(w, 429, "Too many attempts. Try again in a few minutes.", nil)
+		return
+	}
 	ch, ok := s.newChallenge("login")
 	if !ok {
 		deny(w, 429, "Too many sign-in attempts in progress. Try again in a few minutes.", nil)
@@ -429,6 +485,52 @@ type PasskeyView struct {
 	Usable   bool   `json:"usable"` // works on the host this page was opened on
 }
 
+// TLSInfo describes the built-in HTTPS for the dashboard and for `wgdash https`.
+type TLSInfo struct {
+	Mode string    `json:"mode"` // "", "self" or "auto"
+	Cert *CertInfo `json:"cert"` // the certificate served in this mode; nil when there is none yet
+	// Pending: a Let's Encrypt certificate is being requested right now.
+	Pending bool `json:"pending"`
+	// Error is why the last request for a Let's Encrypt certificate failed.
+	Error string `json:"error"`
+}
+
+type CertInfo struct {
+	Names       []string `json:"names"`
+	Issuer      string   `json:"issuer"`
+	NotAfter    int64    `json:"not_after"`
+	Fingerprint string   `json:"fingerprint"` // SHA-256, what a browser shows for the certificate
+	SelfSigned  bool     `json:"self_signed"`
+}
+
+// servesTLS reports whether the address this request arrived on serves HTTPS in the given mode.
+// Loopback never does; the VPN addresses only with a self-signed certificate.
+func (s *Server) servesTLS(r *http.Request, mode string) bool {
+	local, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	if local == nil {
+		return r.TLS != nil
+	}
+	ap, err := netip.ParseAddrPort(local.String())
+	if err != nil {
+		return r.TLS != nil
+	}
+	ip := ap.Addr().Unmap().WithZone("")
+	switch {
+	case ip.IsLoopback() && !s.Sys.DashPublicBind:
+		return false // WGDASH_BIND on loopback: an SSH tunnel or a local proxy, always plain HTTP
+	case ap.Port() == 443 && s.Port != 443:
+		return true
+	case s.BindAll:
+		return mode != "" // one listener answers on every address, the VPN ones included
+	}
+	for _, n := range s.Store.Snapshot().Networks {
+		if ip == store.ServerAddr(n.CIDR) || (n.CIDR6 != "" && ip == store.ServerAddr(n.CIDR6)) {
+			return mode == store.TLSSelf
+		}
+	}
+	return mode != ""
+}
+
 type SecurityView struct {
 	TOTPEnabled   bool          `json:"totp_enabled"`
 	RecoveryLeft  int           `json:"recovery_left"`
@@ -440,14 +542,18 @@ type SecurityView struct {
 	ClientIP      string        `json:"client_ip"`
 	ViaProxy      bool          `json:"via_proxy"` // client address taken from a trusted proxy
 	TLS           string        `json:"tls"`       // "", "self" or "auto"
+	HTTPS         *TLSInfo      `json:"https"`     // the certificate behind it
 	Secure        bool          `json:"secure"`    // this request arrived over HTTPS
 }
 
 func (s *Server) securityView(r *http.Request) SecurityView {
 	a := s.Store.Snapshot().Settings.Auth
 	v := SecurityView{TOTPEnabled: a.TOTPSecret != "", RecoveryLeft: len(a.RecoveryHashes), Passkeys: []PasskeyView{},
-		PasswordLogin: !a.PasswordLoginDisabled, SignIns: []SignIn{}, ClientIP: s.clientIP(r), TLS: s.TLSMode,
+		PasswordLogin: !a.PasswordLoginDisabled, SignIns: []SignIn{}, ClientIP: s.clientIP(r), TLS: s.tlsMode(),
 		Secure: r.TLS != nil, ViaProxy: len(s.TrustedProxies) > 0}
+	if s.HTTPS != nil {
+		v.HTTPS = s.HTTPS()
+	}
 	rp, err := auth.RPID(r.Host)
 	if err != nil {
 		v.PasskeyError = err.Error()

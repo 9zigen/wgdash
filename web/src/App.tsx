@@ -27,6 +27,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useTheme } from "@/hooks/use-theme"
 import { api, ApiError, useApiMutation, useAppState, useStatus } from "@/lib/api"
+import { MovedPage } from "@/components/https-moved"
+import { useMoved } from "@/lib/moved"
 import { ago } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { LazyPage } from "@/components/page-boundary"
@@ -217,9 +219,11 @@ export default function App() {
   React.useEffect(() => {
     document.title = `${tabLabel} · wgdash`
   }, [tabLabel])
+  const moved = useMoved()
   const qc = useQueryClient()
   const reapply = useApiMutation(() => api("POST", "/api/apply"), { success: "Configuration applied" })
 
+  if (moved) return <MovedPage moved={moved} />
   if (unauthorized) return <LoginPage />
   if (state.error) {
     return (

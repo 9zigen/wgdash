@@ -652,3 +652,25 @@ func TestHostFirewall(t *testing.T) {
 		t.Fatal("invalid open port accepted")
 	}
 }
+
+// The dashboard's public ports stay on the VPS when its IPv4 goes to a peer, whether or not
+// anything listens on them yet: the listeners start after the rules are written.
+func TestKeepPortsDashboard(t *testing.T) {
+	s := newStore(t)
+	env := env0
+	env.KeepTCP, env.DashPort = nil, 8080
+	if tcp, _ := KeepPorts(s.Snapshot(), env); slices.Contains(tcp, "443") || slices.Contains(tcp, "8080") {
+		t.Fatalf("dashboard on localhost only: %v", tcp)
+	}
+	if err := s.UpdateSettings(store.SettingsInput{DashboardAccess: ptr(store.AccessPublic)}); err != nil {
+		t.Fatal(err)
+	}
+	env.DashTLS = true
+	if tcp, _ := KeepPorts(s.Snapshot(), env); !slices.Contains(tcp, "443") {
+		t.Fatalf("Internet access: port 443 would be forwarded to the peer: %v", tcp)
+	}
+	env.DashPublicBind = true
+	if tcp, _ := KeepPorts(s.Snapshot(), env); !slices.Contains(tcp, "8080") {
+		t.Fatalf("public WGDASH_BIND: its port would be forwarded to the peer: %v", tcp)
+	}
+}

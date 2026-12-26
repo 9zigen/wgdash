@@ -3,6 +3,24 @@
 Release notes for wgdash. The dashboard shows a new version's section before you update, and the
 running version's section afterward.
 
+## v0.1.35
+
+- **HTTPS is a setting now.** Choose a self-signed certificate or Let's Encrypt under **Security → HTTPS**; it takes effect at once, without a restart or editing a file. `WGDASH_TLS` still works, as the default until you choose.
+- **New commands:** `wgdash https self|auto|off` and `wgdash access local|vpn|public`. Without an argument they show what is on, every address the dashboard answers on, and the certificate with its expiry date and fingerprint.
+- **A failed Let's Encrypt request says why, and is repeated every 15 minutes.** The certificate is requested as soon as port 443 is served, and the Security tab shows the reason if that fails, for example that the hostname points to another address. Until the certificate exists, port 443 answers with the self-signed one.
+- An address that serves HTTPS answers plain HTTP on the same port with a redirect, so old bookmarks keep working. When turning HTTPS on moves your own page, it shows the new address and the certificate's fingerprint, and stays open while you check the browser's warning. Paste the fingerprint the warning shows and it tells you whether it is the same certificate.
+- The self-signed certificate is replaced by itself before it expires and when a network is added. That needed a restart before.
+- Connections that send nothing are closed after a while, and failed TLS handshakes from internet scanners no longer fill the log.
+
+Security:
+
+- Turning HTTPS on signs everyone out, so no session from the unencrypted time stays valid. Turning it off asks for the password.
+- **Port 443 stays on the VPS when its public IPv4 is forwarded to a peer.** Before, turning on Internet access could send the dashboard's port to that peer until the next change.
+- Sign-in attempts are now limited per /64 for IPv6 and across all internet addresses together, and a flood of passkey requests can no longer block passkey sign-in.
+- A change of HTTPS or access that cannot be completed leaves the dashboard on the addresses it had and the HTTPS choice as it was, instead of leaving no way in.
+- With `WGDASH_BIND` on all addresses and access set to VPN peers, the service could fail to start, depending on which address was bound first.
+- The "always use HTTPS" instruction to browsers now lasts a day instead of six months, because HTTPS can be switched off with one click.
+
 ## v0.1.34
 
 - **Adding a peer is shorter.** Pick what you are connecting, give it a name, and the role fills in the rest, summed up in a sentence or two. **Change details** opens the full form. The config window shows the connection waiting, and lights up when the device first connects.

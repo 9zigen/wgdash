@@ -65,6 +65,10 @@ type Settings struct {
 	// DashboardAccess is where the dashboard listens besides WGDASH_BIND: "local" (nowhere
 	// else), "vpn" (the VPN server addresses, reachable by connected peers only) or "public".
 	DashboardAccess string `json:"dashboard_access"`
+	// TLS is the built-in HTTPS chosen in the dashboard or with `wgdash https`: "off", "self"
+	// (self-signed certificate) or "auto" (Let's Encrypt). Empty means nobody chose yet, and the
+	// WGDASH_TLS environment variable decides.
+	TLS string `json:"tls,omitempty"`
 	// LogRefused turns on WireGuard's kernel messages about refused handshakes, so the
 	// connection log can show them.
 	LogRefused bool `json:"log_refused"`
@@ -96,6 +100,32 @@ const (
 	AccessVPN    = "vpn"
 	AccessPublic = "public"
 )
+
+const (
+	TLSOff  = "off"
+	TLSSelf = "self"
+	TLSAuto = "auto"
+)
+
+// TLSMode is the built-in HTTPS in effect: "" (off), "self" or "auto". The saved choice wins;
+// env is the value of WGDASH_TLS, which only counts until a choice is saved.
+func (st *State) TLSMode(env string) string {
+	switch st.Settings.TLS {
+	case TLSOff:
+		return ""
+	case TLSSelf, TLSAuto:
+		return st.Settings.TLS
+	}
+	return env
+}
+
+// IsHostname reports whether s is a DNS name, which is what a public certificate needs.
+func IsHostname(s string) bool {
+	if _, err := netip.ParseAddr(s); err == nil {
+		return false
+	}
+	return s != "" && isHost(s)
+}
 
 // Passkey is a registered WebAuthn credential. It only works on the host it was created on.
 type Passkey struct {
@@ -542,6 +572,11 @@ func Validate(st *State) error {
 	case AccessLocal, AccessVPN, AccessPublic:
 	default:
 		return verr("dashboard access must be local, vpn or public")
+	}
+	switch st.Settings.TLS {
+	case "", TLSOff, TLSSelf, TLSAuto:
+	default:
+		return verr("HTTPS must be off, self or auto")
 	}
 	for i, a := range st.Settings.AccessAllow {
 		p, err := ParsePrefix(a, 0, "allowed network")
@@ -1196,7 +1231,13 @@ func (s *Store) UpdateSettings(in SettingsInput) error {
 			// accept a bracketed IPv6 literal; the port always comes from the network
 			e := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(*in.Endpoint), "["), "]")
 			// names copied from a DNS zone end in a dot, and not every client can cope with it
-			st.Settings.Endpoint = strings.TrimSuffix(e, ".")
+			e = strings.TrimSuffix(e, ".")
+			// a Let's Encrypt certificate names the endpoint: without a name it could not be renewed,
+			// and nothing would say so until it ran out
+			if st.Settings.TLS == TLSAuto && e != st.Settings.Endpoint && !IsHostname(e) {
+				return verr("HTTPS uses Let's Encrypt, which needs a hostname as the endpoint: switch HTTPS to self-signed first")
+			}
+			st.Settings.Endpoint = e
 		}
 		if in.WANIface != nil {
 			v := strings.TrimSpace(*in.WANIface)
@@ -1271,6 +1312,48 @@ func (s *Store) SetConnLog(logRefused *bool, limit *int) error {
 		if limit != nil {
 			st.Settings.ConnLogLimit = *limit
 		}
+		return nil
+	})
+}
+
+// SetTLS saves the built-in HTTPS choice: "off", "self" or "auto". env is WGDASH_TLS, for the
+// checks only. Internet access is refused without HTTPS, and Let's Encrypt without a hostname.
+func (s *Store) SetTLS(mode, env string) error {
+	return s.mutate(func(st *State) error {
+		switch mode {
+		case TLSOff:
+			if st.Settings.DashboardAccess == AccessPublic {
+				return verr("dashboard access is set to Internet, which needs HTTPS: change the access first")
+			}
+		case TLSSelf:
+		case TLSAuto:
+			if !IsHostname(st.Settings.Endpoint) {
+				return verr("Let's Encrypt needs a hostname: set the public endpoint to a DNS name that points to this server")
+			}
+		default:
+			return verr("HTTPS must be off, self or auto")
+		}
+		st.Settings.TLS = mode
+		return nil
+	})
+}
+
+// RevertTLS puts back the saved HTTPS choice as it was before a change that could not be
+// carried out. prev is what Settings.TLS held, "" (never chosen) included.
+func (s *Store) RevertTLS(prev string) error {
+	return s.mutate(func(st *State) error {
+		st.Settings.TLS = prev
+		return nil
+	})
+}
+
+// SetDashboardAccess changes where the dashboard listens. env is WGDASH_TLS.
+func (s *Store) SetDashboardAccess(access, env string) error {
+	return s.mutate(func(st *State) error {
+		if access == AccessPublic && st.TLSMode(env) == "" {
+			return verr("Internet access needs HTTPS: turn HTTPS on first")
+		}
+		st.Settings.DashboardAccess = access
 		return nil
 	})
 }

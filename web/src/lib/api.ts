@@ -1,3 +1,4 @@
+import { setMoved } from "@/lib/moved"
 import { QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 
@@ -119,6 +120,8 @@ export interface MutationResult {
   ok: boolean
   apply_errors: string[]
   id?: string
+  /** the change replaced the self-signed certificate: its new SHA-256 fingerprint */
+  cert_replaced?: string
 }
 
 export class ApiError extends Error {
@@ -191,7 +194,39 @@ export interface Security {
   client_ip: string
   via_proxy: boolean
   tls: "" | "self" | "auto"
+  /** the certificate behind it; null when the server cannot tell */
+  https: HttpsInfo | null
   secure: boolean
+}
+
+export interface CertInfo {
+  names: string[]
+  issuer: string
+  not_after: number
+  /** SHA-256, as a browser shows it for the certificate */
+  fingerprint: string
+  self_signed: boolean
+}
+
+export interface HttpsInfo {
+  mode: "" | "self" | "auto"
+  /** the certificate served in this mode; null when there is none yet */
+  cert: CertInfo | null
+  /** a Let's Encrypt certificate is being requested right now */
+  pending: boolean
+  /** why the last request for one failed */
+  error: string
+}
+
+/** The answer to a change of HTTPS mode. */
+export interface HttpsResult extends MutationResult {
+  /** where this page lives now, when its own address moved between HTTP and HTTPS */
+  reopen?: string
+  /** this page's session ended with the others: sign in again at the new address */
+  signed_out?: boolean
+  /** SHA-256 of the self-signed certificate that answers at the new address, when it will */
+  fingerprint?: string
+  https?: HttpsInfo
 }
 
 export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -230,7 +265,12 @@ export const useStatus = (enabled: boolean) =>
   })
 
 export const useSecurity = () =>
-  useQuery({ queryKey: ["security"], queryFn: () => api<Security>("GET", "/api/security") })
+  useQuery({
+    queryKey: ["security"],
+    queryFn: () => api<Security>("GET", "/api/security"),
+    // a certificate that is being requested arrives within a minute: show it without a reload
+    refetchInterval: (q) => (q.state.data?.https?.pending ? 3000 : false),
+  })
 
 export const useConnLog = () =>
   useQuery({ queryKey: ["connlog"], queryFn: () => api<ConnLog>("GET", "/api/connlog"), refetchInterval: 10000 })
@@ -286,6 +326,14 @@ export function useApiMutation<V = void>(
     mutationFn: fn,
     onSuccess: (r) => {
       const res = r as MutationResult
+      // over HTTPS this page's next request would fail on a certificate its browser has not seen
+      if (res.cert_replaced && window.location.protocol === "https:")
+        setMoved({
+          reopen: window.location.origin,
+          reason: "certificate",
+          fingerprint: res.cert_replaced,
+          warns: "always",
+        })
       if (res.apply_errors?.length)
         toast.warning("Saved, but applying to the host failed", { description: res.apply_errors[0] })
       else if (opts.success)

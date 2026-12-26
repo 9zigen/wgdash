@@ -415,6 +415,15 @@ func set(items []string) string { return "{ " + strings.Join(items, ", ") + " }"
 func KeepPorts(st *store.State, env Env) (tcp, udp []string) {
 	tcp = append(tcp, env.KeepTCP...)
 	udp = append(udp, env.KeepUDP...)
+	// The dashboard's public ports, from the settings and not from what listens right now: its
+	// listeners start after the rules are written, and until the next apply the port would go to
+	// the peer, whose machine would then answer under the dashboard's name.
+	if env.DashPublicBind && env.DashPort > 0 {
+		tcp = append(tcp, strconv.Itoa(env.DashPort))
+	}
+	if st.Settings.DashboardAccess == store.AccessPublic && env.DashTLS {
+		tcp = append(tcp, "443")
+	}
 	for _, n := range st.Networks {
 		udp = append(udp, strconv.Itoa(n.Port))
 	}

@@ -24,9 +24,9 @@ type System struct {
 	RunDir   string
 	DryRun   bool
 	DashPort int // dashboard port, protected by the firewall in VPN-only mode
-	// DashPublicBind and DashTLS tell the host firewall where the dashboard must stay reachable.
+	// DashPublicBind and TLSEnv tell the host firewall where the dashboard must stay reachable.
 	DashPublicBind bool
-	DashTLS        bool
+	TLSEnv         string // WGDASH_TLS: the built-in HTTPS until a choice is saved in the state
 	mu             sync.Mutex
 	refusalsOn     bool // WireGuard's kernel messages about refused handshakes were turned on
 }
@@ -91,7 +91,13 @@ func (s *System) WAN(st *store.State) string {
 }
 
 // WANAddrs returns the global addresses (with prefix length) on the WAN interface.
-func (s *System) WANAddrs(wan string) []netip.Prefix {
+func (s *System) WANAddrs(wan string) []netip.Prefix { return s.wanAddrs(wan, true) }
+
+// StableWANAddrs is WANAddrs without the temporary IPv6 addresses (privacy extensions), which
+// change every day.
+func (s *System) StableWANAddrs(wan string) []netip.Prefix { return s.wanAddrs(wan, false) }
+
+func (s *System) wanAddrs(wan string, temporary bool) []netip.Prefix {
 	if s.DryRun {
 		return []netip.Prefix{netip.MustParsePrefix("203.0.113.10/24"), netip.MustParsePrefix("2001:db8:100::10/64")}
 	}
@@ -106,13 +112,14 @@ func (s *System) WANAddrs(wan string) []netip.Prefix {
 		AddrInfo []struct {
 			Local     string `json:"local"`
 			PrefixLen int    `json:"prefixlen"`
+			Temporary bool   `json:"temporary"`
 		} `json:"addr_info"`
 	}
 	_ = json.Unmarshal([]byte(out), &links)
 	var res []netip.Prefix
 	for _, l := range links {
 		for _, a := range l.AddrInfo {
-			if addr, err := netip.ParseAddr(a.Local); err == nil {
+			if addr, err := netip.ParseAddr(a.Local); err == nil && (temporary || !a.Temporary) {
 				res = append(res, netip.PrefixFrom(addr, a.PrefixLen))
 			}
 		}
@@ -165,7 +172,7 @@ func (s *System) ListeningPorts(wanAddrs []netip.Prefix) (tcp, udp []string) {
 func (s *System) Env(st *store.State) render.Env {
 	wan := s.WAN(st)
 	addrs := s.WANAddrs(wan)
-	env := render.Env{WAN: wan, DashPort: s.DashPort, DashPublicBind: s.DashPublicBind, DashTLS: s.DashTLS}
+	env := render.Env{WAN: wan, DashPort: s.DashPort, DashPublicBind: s.DashPublicBind, DashTLS: st.TLSMode(s.TLSEnv) != ""}
 	if st.Settings.Host.Firewall {
 		env.SSHPorts = s.SSHPorts()
 	}

@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -378,5 +380,181 @@ func TestFirewallCutsOff(t *testing.T) {
 	snap.Settings.Host.TrustVPN = true
 	if msg := srv.firewallCutsOff(req("10.8.0.1:8080"), snap); msg != "" {
 		t.Fatalf("trusted VPN: %s", msg)
+	}
+}
+
+func TestHTTPSEndpoint(t *testing.T) {
+	srv, st, c := newTestServer(t)
+	if code, _, _ := c.do("PUT", "/api/https", `{"mode":"self"}`, true); code != 401 {
+		t.Fatalf("without signing in = %d", code)
+	}
+	c.do("POST", "/api/login", `{"password":"correct horse"}`, false)
+
+	if code, _, raw := c.do("PUT", "/api/https", `{"mode":"auto"}`, true); code != 400 || !strings.Contains(raw, "hostname") {
+		t.Fatalf("Let's Encrypt without a hostname: %d %s", code, raw)
+	}
+	if code, _, _ := c.do("PUT", "/api/settings", `{"dashboard_access":"public"}`, true); code != 400 {
+		t.Fatalf("Internet access without HTTPS = %d", code)
+	}
+	// from localhost nothing changes for this page, so there is nowhere to send the browser
+	secret := st.Snapshot().Settings.Secret
+	code, m, raw := c.do("PUT", "/api/https", `{"mode":"self"}`, true)
+	if code != 200 || m["reopen"] != nil || st.Snapshot().Settings.TLS != store.TLSSelf {
+		t.Fatalf("self-signed: %d %s", code, raw)
+	}
+	// sessions from before HTTPS end; the page on localhost, which stays on HTTP, gets a new one
+	if st.Snapshot().Settings.Secret == secret || m["signed_out"] != false {
+		t.Fatalf("turning HTTPS on must end the old sessions: %s", raw)
+	}
+	if code, m, _ := c.do("GET", "/api/security", "", false); code != 200 || m["tls"] != "self" {
+		t.Fatalf("security view: %d %v", code, m["tls"])
+	}
+	if code, _, _ := c.do("PUT", "/api/settings", `{"dashboard_access":"public"}`, true); code != 200 {
+		t.Fatalf("Internet access with HTTPS = %d", code)
+	}
+	// turning encryption off asks for the password again
+	if code, _, _ := c.do("PUT", "/api/https", `{"mode":"off"}`, true); code != 401 {
+		t.Fatalf("HTTPS off without the password = %d", code)
+	}
+	if code, _, raw := c.do("PUT", "/api/https", `{"mode":"off","password":"correct horse"}`, true); code != 400 || !strings.Contains(raw, "Internet") {
+		t.Fatalf("HTTPS off while access is Internet: %d %s", code, raw)
+	}
+	c.do("PUT", "/api/settings", `{"dashboard_access":"local"}`, true)
+	secret = st.Snapshot().Settings.Secret
+	if code, _, raw := c.do("PUT", "/api/https", `{"mode":"off","password":"correct horse"}`, true); code != 200 || st.Snapshot().Settings.Secret != secret {
+		t.Fatalf("HTTPS off: %d %s", code, raw)
+	}
+	// A change the listeners cannot follow is undone: the choice goes back, nobody is signed out.
+	srv.AfterApply = func() error { return errors.New("the dashboard does not answer on 0.0.0.0:8080") }
+	srv.Sys.DashPublicBind, srv.BindAll = true, true
+	secret = st.Snapshot().Settings.Secret
+	if code, _, raw := c.do("PUT", "/api/https", `{"mode":"self"}`, true); code != 500 || !strings.Contains(raw, "stays as it was") {
+		t.Fatalf("listener failure: %d %s", code, raw)
+	}
+	if got := st.Snapshot().Settings; got.TLS != store.TLSOff || got.Secret != secret {
+		t.Fatalf("a failed change left HTTPS %q, or signed everyone out", got.TLS)
+	}
+	if code, _, _ := c.do("GET", "/api/security", "", false); code != 200 {
+		t.Fatalf("session lost over a change that did not happen: %d", code)
+	}
+	srv.AfterApply, srv.BindAll = nil, false
+	srv.Sys.DashPublicBind = false
+
+	// Let's Encrypt in place of self-signed takes HTTPS away from the VPN addresses: password again
+	c.do("PUT", "/api/settings", `{"endpoint":"vpn.example.com"}`, true)
+	c.do("PUT", "/api/https", `{"mode":"self"}`, true)
+	if code, _, _ := c.do("PUT", "/api/https", `{"mode":"auto"}`, true); code != 401 {
+		t.Fatalf("self-signed to Let's Encrypt without the password = %d", code)
+	}
+	if code, _, raw := c.do("PUT", "/api/https", `{"mode":"auto","password":"correct horse"}`, true); code != 200 {
+		t.Fatalf("self-signed to Let's Encrypt: %d %s", code, raw)
+	}
+	// the certificate names the endpoint, so the endpoint cannot stop being a name
+	if code, _, raw := c.do("PUT", "/api/settings", `{"endpoint":"203.0.113.10"}`, true); code != 400 || !strings.Contains(raw, "Let's Encrypt") {
+		t.Fatalf("endpoint set to an address under Let's Encrypt: %d %s", code, raw)
+	}
+	if code, _, _ := c.do("PUT", "/api/settings", `{"endpoint":"vpn2.example.com"}`, true); code != 200 {
+		t.Fatalf("endpoint set to another name = %d", code)
+	}
+
+	// the page is told the fingerprint to check where the self-signed certificate will answer,
+	// and when a later change replaces that certificate
+	fp := "AA:BB"
+	srv.SelfFingerprint = func() string { return fp }
+	srv.Sys.DashPublicBind, srv.BindAll = true, true
+	c.do("PUT", "/api/https", `{"mode":"off","password":"correct horse"}`, true)
+	_, m, raw = c.do("PUT", "/api/https", `{"mode":"auto"}`, true)
+	if m["fingerprint"] != "AA:BB" || m["reopen"] == nil {
+		t.Fatalf("no fingerprint for an address the self-signed certificate answers on: %s", raw)
+	}
+	srv.Sys.DashPublicBind, srv.BindAll = false, false
+	c.do("POST", "/api/login", `{"password":"correct horse"}`, false)
+	srv.AfterApply = func() error { fp = "CC:DD"; return nil }
+	if _, m, raw := c.do("PUT", "/api/settings", `{"default_dns":"1.1.1.1"}`, true); m["cert_replaced"] != "CC:DD" {
+		t.Fatalf("certificate replaced without telling the page: %s", raw)
+	}
+	if _, m, _ := c.do("PUT", "/api/settings", `{"default_dns":"9.9.9.9"}`, true); m["cert_replaced"] != nil {
+		t.Fatal("certificate reported as replaced when it was not")
+	}
+	srv.AfterApply, srv.SelfFingerprint = nil, nil
+	if code, _, _ := c.do("PUT", "/api/https", `{"mode":"sometimes"}`, true); code != 400 {
+		t.Fatalf("unknown mode = %d", code)
+	}
+
+	// which addresses serve HTTPS in which mode
+	srv.Port = 8080
+	at := func(local string) *http.Request {
+		r := httptest.NewRequest("GET", "/", nil)
+		return r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, net.Addr(net.TCPAddrFromAddrPort(netip.MustParseAddrPort(local)))))
+	}
+	for _, tc := range []struct {
+		local, mode string
+		want        bool
+	}{
+		{"127.0.0.1:8080", "self", false}, // SSH tunnel or local proxy
+		{"10.8.0.1:8080", "", false},
+		{"10.8.0.1:8080", "self", true},
+		{"10.8.0.1:8080", "auto", false}, // a public certificate cannot name a VPN address
+		{"203.0.113.10:443", "auto", true},
+		{"203.0.113.10:443", "self", true},
+	} {
+		if got := srv.servesTLS(at(tc.local), tc.mode); got != tc.want {
+			t.Errorf("servesTLS(%s, %q) = %v", tc.local, tc.mode, got)
+		}
+	}
+	srv.Sys.DashPublicBind = true // WGDASH_BIND=203.0.113.10:8080
+	if !srv.servesTLS(at("203.0.113.10:8080"), "auto") || srv.servesTLS(at("203.0.113.10:8080"), "") {
+		t.Error("a public WGDASH_BIND serves HTTPS whenever it is on")
+	}
+	srv.BindAll = true // WGDASH_BIND=0.0.0.0:8080: one listener for every address
+	if !srv.servesTLS(at("10.8.0.1:8080"), "auto") || !srv.servesTLS(at("127.0.0.1:8080"), "self") {
+		t.Error("a wildcard WGDASH_BIND serves HTTPS on the VPN and loopback addresses too")
+	}
+}
+
+func TestSignInLimits(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	// one IPv6 customer cannot use a new address for every guess
+	for i := range maxAttempts {
+		if !srv.attempt(fmt.Sprintf("2001:db8:1:2::%x", i+1)) {
+			t.Fatalf("attempt %d refused", i)
+		}
+	}
+	if srv.attempt("2001:db8:1:2:ffff::1") {
+		t.Fatal("another address of the same /64 got a fresh budget")
+	}
+	if !srv.attempt("2001:db8:1:3::1") {
+		t.Fatal("a different /64 was refused")
+	}
+	srv.clearAttempts("2001:db8:1:2::9")
+	if !srv.attempt("2001:db8:1:2::1") {
+		t.Fatal("a successful sign-in did not clear the /64")
+	}
+	// many internet addresses together are bounded; the SSH tunnel and VPN peers are not
+	srv.fails, srv.failsAll = map[string][]time.Time{}, nil
+	n := 0
+	for i := 0; i < 2*maxAttemptsAll; i++ {
+		if srv.attempt(fmt.Sprintf("198.51.%d.%d", i/250, i%250+1)) {
+			n++
+		}
+	}
+	if n != maxAttemptsAll {
+		t.Fatalf("%d attempts allowed from the internet, want %d", n, maxAttemptsAll)
+	}
+	if !srv.attempt("127.0.0.1") || !srv.attempt("10.8.0.2") {
+		t.Fatal("the flood from the internet locked out the SSH tunnel or a VPN peer")
+	}
+
+	// a flood of passkey challenges does not refuse the next one
+	for i := 0; i < maxChallenges+10; i++ {
+		if _, ok := srv.newChallenge("login"); !ok {
+			t.Fatalf("challenge %d refused", i)
+		}
+	}
+	if len(srv.challenges) > maxChallenges {
+		t.Fatalf("%d challenges kept", len(srv.challenges))
+	}
+	if _, ok := srv.newChallenge("register"); !ok {
+		t.Fatal("a signed-in admin could not add a passkey during the flood")
 	}
 }

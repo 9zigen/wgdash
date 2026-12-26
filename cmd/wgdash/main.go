@@ -11,6 +11,8 @@
 //	wgdash restore FILE   restore a backup (the login is not changed)
 //	wgdash firewall on|off|status  the host firewall (off is the way back in from the console)
 //	wgdash reset-login    remove 2FA, passkeys and the access allowlist (keeps the password)
+//	wgdash https [off|self|auto]  built-in HTTPS: self-signed or Let's Encrypt
+//	wgdash access [local|vpn|public]  where the dashboard is served
 //	wgdash tls-fingerprint print the self-signed certificate's fingerprint
 package main
 
@@ -68,12 +70,17 @@ usage:
   wgdash restore FILE         restore a backup (networks, peers, links, server settings; not the login)
   wgdash firewall on|off|status  host firewall; "off" is the way back in if it cut something off
   wgdash reset-login          locked out? removes 2FA, passkeys and the allowlist (keeps the password)
+  wgdash https [status|off|self|auto]
+                              built-in HTTPS: "self" is a self-signed certificate, "auto" a Let's
+                              Encrypt one for the endpoint hostname (accepts the Let's Encrypt terms)
+  wgdash access [status|local|vpn|public]
+                              where the dashboard is served; "public" is port 443 and needs HTTPS
   wgdash tls-fingerprint      SHA-256 fingerprint of the self-signed certificate
   wgdash version
 
 environment:
-  WGDASH_TLS            built-in HTTPS: "auto" (Let's Encrypt, needs public access and a hostname
-                        endpoint; setting it accepts the Let's Encrypt terms) or "self" (self-signed)
+  WGDASH_TLS            HTTPS until it is chosen in the dashboard or with "wgdash https":
+                        "auto" (Let's Encrypt) or "self" (self-signed)
   WGDASH_TRUSTED_PROXIES  reverse proxies whose X-Forwarded-For is believed, e.g. 127.0.0.1
   WGDASH_UPDATE_CHECK   set to 0 to stop the dashboard from checking GitHub for new releases
   WGDASH_STATE          state file (default /var/lib/wgdash/state.json)
@@ -233,10 +240,20 @@ func main() {
 		}
 		fmt.Println("two-factor codes, passkeys and the access allowlist were removed; password sign-in is on; everyone is signed out")
 
+	case "https", "tls":
+		if err := httpsCommand(args, open(), statePath); err != nil {
+			log.Fatal(err)
+		}
+
+	case "access":
+		if err := accessCommand(args, open(), statePath); err != nil {
+			log.Fatal(err)
+		}
+
 	case "tls-fingerprint":
 		fp, err := certFingerprint(filepath.Dir(statePath))
 		if err != nil {
-			log.Fatalf("no self-signed certificate yet (it is created when wgdash starts with WGDASH_TLS=self): %v", err)
+			log.Fatalf("no self-signed certificate yet (turn it on with: wgdash https self): %v", err)
 		}
 		fmt.Println(fp)
 
@@ -329,7 +346,7 @@ func serve(st *store.Store, sys *system.System, bind, statePath string) {
 	stateDir := filepath.Dir(statePath)
 	srv := api.New(st, sys, web.Dist(), os.Getenv("WGDASH_SECURE_COOKIE") == "1")
 	srv.Version, srv.Changelog = version, wgdash.Changelog
-	srv.TLSMode = os.Getenv("WGDASH_TLS")
+	srv.TLSEnv, sys.TLSEnv = os.Getenv("WGDASH_TLS"), os.Getenv("WGDASH_TLS")
 	srv.SignInLogPath = filepath.Join(stateDir, "signins.json")
 	srv.LoadSignIns()
 	srv.ConnLog = connlog.Open(filepath.Join(stateDir, "connections.json"), st.Snapshot().ConnLogSize())
@@ -350,18 +367,24 @@ func serve(st *store.Store, sys *system.System, bind, statePath string) {
 		log.Print("dry-run mode: nothing will be applied to the host")
 	}
 
-	ls, err := newListeners(srv.Handler(), st, sys, bind, srv.TLSMode, stateDir)
+	ls, err := newListeners(srv.Handler(), st, sys, bind, srv.TLSEnv, stateDir)
 	if err != nil {
 		log.Fatal(err)
 	}
+	srv.HTTPS, srv.BindAll, srv.SelfFingerprint = ls.info, isWildcardAddr(bind), ls.selfFingerprint
 	srv.Port, sys.DashPort = portNumber(ls.port), portNumber(ls.port)
-	sys.DashPublicBind, sys.DashTLS = !isLoopbackAddr(bind), srv.TLSMode != ""
+	sys.DashPublicBind = !isLoopbackAddr(bind)
 	log.Printf("wgdash %s starting", version)
 	srv.ApplyNow() // VPN addresses exist only after this
+	// Only WGDASH_BIND must answer for the service to be worth running: with it there is a way in
+	// (the SSH tunnel) to fix whatever keeps the other addresses from starting.
 	if err := ls.reconcile(); err != nil {
-		log.Fatal(err)
+		if !ls.serving(bind) {
+			log.Fatal(err)
+		}
+		log.Printf("starting anyway: %v", err)
 	}
-	srv.AfterApply = func() { _ = ls.reconcile() }
+	srv.AfterApply = ls.reconcile
 	go srv.RunConnLog(context.Background())
 
 	sig := make(chan os.Signal, 1)

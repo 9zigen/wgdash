@@ -173,6 +173,8 @@ The dashboard always listens on the loopback address (`127.0.0.1:8080`) over pla
 | **VPN peers** | Each network's server address, for example `http://10.8.0.1:8080`. A firewall rule makes that port answer only through the tunnels. |
 | **Internet** | Port 443 on every address of the VPS. Requires built-in HTTPS. |
 
+From the console, `sudo wgdash access local|vpn|public` does the same, and `sudo wgdash access` lists the addresses the dashboard answers on.
+
 If you put your own HTTPS reverse proxy (Caddy, nginx) in front of `127.0.0.1:8080`, set `WGDASH_SECURE_COOKIE=1` and `WGDASH_TRUSTED_PROXIES=127.0.0.1` in `/etc/default/wgdash`.
 
 ### Sign-in protection
@@ -183,16 +185,35 @@ If you put your own HTTPS reverse proxy (Caddy, nginx) in front of `127.0.0.1:80
   - A passkey works only on the hostname it was created on.
 - **Allowed networks.** Only the networks on this list, for example your VPN subnets, can reach the dashboard at all. Everything else is refused before the sign-in page. Loopback always gets through, so the SSH tunnel stays a way in, and a list that excludes your own address is rejected.
 - A **sign-in activity** log and a **Sign out everywhere else** button.
+- Sign-in attempts are limited to 10 in five minutes per address (per /64 for IPv6), and to 100 from all internet addresses together. The SSH tunnel and VPN peers are not part of the shared limit, so a flood from the internet cannot keep you out through them.
 - Adding or removing a passkey, turning two-factor off and turning password sign-in off all ask for the password again.
 
 ### Built-in HTTPS
 
-Set `WGDASH_TLS` in `/etc/default/wgdash`, or pass `--https auto|self` to the installer, then run `sudo systemctl restart wgdash`.
+Choose it under **Security → HTTPS**, or from the console. It takes effect at once, without a restart.
 
-| `WGDASH_TLS` | What you get |
+```bash
+sudo wgdash https self     # or: auto, off
+sudo wgdash https          # what is on, where the dashboard answers, and the certificate
+```
+
+| Choice | What you get |
 |---|---|
-| `auto` | A Let's Encrypt certificate for the endpoint hostname, served on port 443 once access is set to **Internet**. Port 443 must be reachable from the internet, and the endpoint must be a hostname, not an IP address. Setting this accepts the [Let's Encrypt Subscriber Agreement](https://letsencrypt.org/repository/). |
-| `self` | A self-signed certificate on every non-loopback address, including the VPN addresses. Your browser warns once; compare the fingerprint it shows with `wgdash tls-fingerprint`. |
+| **Self-signed** (`self`) | A certificate wgdash makes itself, on every address except localhost, including the VPN addresses. Your browser warns once; compare the SHA-256 fingerprint it shows with the one on the Security tab or from `wgdash https`. The certificate is replaced by itself before it expires and when a network is added. |
+| **Let's Encrypt** (`auto`) | A certificate browsers trust, for the endpoint hostname, renewed automatically. It is served on port 443 once access is set to **Internet**. The endpoint must be a hostname that points to this server, and port 443 must be reachable from the internet. Choosing it accepts the [Let's Encrypt Subscriber Agreement](https://letsencrypt.org/repository/). |
+| **Off** (`off`) | Plain HTTP. Enough through an SSH tunnel, and for VPN peers, whose traffic the tunnel already encrypts. |
+
+- With Let's Encrypt, the certificate is requested as soon as port 443 is served. If that fails, the Security tab says why, for example that the hostname points to another address, and the request is repeated every 15 minutes. While Let's Encrypt is on, the endpoint has to stay a hostname.
+- Until a Let's Encrypt certificate exists, and when the dashboard is opened by IP address, port 443 answers with the self-signed certificate.
+- With Let's Encrypt, the VPN addresses stay on plain HTTP: a public certificate cannot name a private address.
+- An address that serves HTTPS answers plain HTTP on the same port with a redirect, so old bookmarks keep working.
+- When you switch from the dashboard and your own address changes between HTTP and HTTPS, the page shows the new address and the fingerprint, and opens the new address in another tab so both stay in view. Paste the fingerprint from the browser's warning and it says whether it is the same certificate.
+- Turning HTTPS on signs everyone out, because sessions from before travelled unencrypted. A page on localhost stays signed in. Turning it off asks for the password, and so does switching from self-signed to Let's Encrypt, which takes HTTPS away from the VPN addresses.
+- With Let's Encrypt, browsers are told to insist on HTTPS for this hostname for a day. After you turn HTTPS off, a browser that used it refuses plain HTTP on that name, on any port, until the day is over; the IP address and the SSH tunnel keep working.
+- If a change cannot be completed, for example because the certificate cannot be written, the dashboard stays on the addresses it had, the HTTPS choice goes back to what it was, and nobody is signed out.
+- When a new network or endpoint makes wgdash replace the self-signed certificate, the page that made the change shows the new fingerprint before you reopen it.
+
+The installer takes `--https self|auto` for the same choice. `WGDASH_TLS` in `/etc/default/wgdash` is only the default until you choose in the dashboard or with `wgdash https`.
 
 ## Protecting the VPS
 
@@ -254,7 +275,7 @@ To uninstall, run the installer with `--uninstall`. It stops the service and rem
 |---|---|
 | `--endpoint HOST` | Public hostname or IP that clients connect to. Kept on updates. |
 | `--bind ADDR` | Dashboard listen address for a first install (default `127.0.0.1:8080`). |
-| `--https auto\|self` | Built-in HTTPS for a first install; see [Built-in HTTPS](#built-in-https). |
+| `--https auto\|self` | Built-in HTTPS; see [Built-in HTTPS](#built-in-https). |
 | `--version vX.Y.Z` | Install that release instead of the latest. |
 | `--download` | Download the release even when a binary sits next to the script. |
 | `--uninstall` | Stop and remove wgdash. Add `--purge` to also delete its state and keys. |
@@ -274,11 +295,13 @@ wgdash backup                 print a backup of the configuration (WGDASH_BACKUP
 wgdash restore FILE           restore a backup; the login is not changed
 wgdash firewall on|off|status the host firewall; "off" is the way back in from the console
 wgdash reset-login            remove 2FA, passkeys and the allowed-networks list (keeps the password)
+wgdash https [off|self|auto]  built-in HTTPS; without an argument, what is on and the certificate
+wgdash access [local|vpn|public]  where the dashboard is reachable; "public" needs HTTPS
 wgdash tls-fingerprint        SHA-256 fingerprint of the self-signed certificate
 wgdash version
 ```
 
-`set-password` and `set-endpoint` take effect on a running service without a restart.
+`set-password`, `set-endpoint`, `https` and `access` take effect on a running service without a restart.
 
 ### Environment
 
@@ -287,7 +310,7 @@ Set these in `/etc/default/wgdash` and restart the service.
 | Variable | Default | Meaning |
 |---|---|---|
 | `WGDASH_BIND` | `127.0.0.1:8080` | Address the dashboard always listens on. |
-| `WGDASH_TLS` | off | `auto` or `self`; see [Built-in HTTPS](#built-in-https). |
+| `WGDASH_TLS` | off | `auto` or `self`: the HTTPS default until it is chosen in the dashboard or with `wgdash https`; see [Built-in HTTPS](#built-in-https). |
 | `WGDASH_TRUSTED_PROXIES` | none | Reverse proxies whose `X-Forwarded-For` is believed, for example `127.0.0.1`. |
 | `WGDASH_SECURE_COOKIE` | off | Set to `1` when a reverse proxy serves the dashboard over HTTPS. |
 | `WGDASH_UPDATE_CHECK` | on | Set to `0` to stop checking GitHub for releases. |

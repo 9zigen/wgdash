@@ -9,9 +9,9 @@
 # Options:
 #   --endpoint HOST   public hostname/IP clients connect to (first install; kept on updates)
 #   --bind ADDR       dashboard listen address for a first install (default 127.0.0.1:8080)
-#   --https MODE      built-in HTTPS for a first install: "auto" (Let's Encrypt; needs a hostname
-#                     endpoint and port 443 open; using it accepts the Let's Encrypt terms) or
-#                     "self" (self-signed certificate)
+#   --https MODE      built-in HTTPS: "auto" (Let's Encrypt; needs a hostname endpoint and port 443
+#                     open; using it accepts the Let's Encrypt terms) or "self" (self-signed
+#                     certificate). Later: wgdash https self|auto|off, or Security in the dashboard
 #   --version TAG     install this release (e.g. v0.2.0) instead of the latest
 #   --download        download the release even when a binary sits next to this script
 #   --uninstall       stop wgdash and remove it; add --purge to also delete its state and keys
@@ -157,16 +157,14 @@ mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR"
 if [[ ! -f $ENV_FILE ]]; then
   cat > "$ENV_FILE" <<ENV
 WGDASH_BIND=${BIND:-127.0.0.1:8080}
-# Built-in HTTPS on the non-loopback addresses: "auto" = Let's Encrypt certificate for the endpoint
-# hostname (set dashboard access to Internet under Security; accepts the Let's Encrypt terms),
-# "self" = self-signed certificate (check it with: wgdash tls-fingerprint).
-$( [[ -n "$HTTPS" ]] && echo "WGDASH_TLS=$HTTPS" || echo "# WGDASH_TLS=auto" )
+# Built-in HTTPS is chosen under Security in the dashboard, or with: wgdash https self|auto|off
+# WGDASH_TLS=self                 # only the default until it is chosen there
 # WGDASH_SECURE_COOKIE=1          # set when a reverse proxy serves the dashboard over HTTPS
 # WGDASH_TRUSTED_PROXIES=127.0.0.1  # set when a reverse proxy is in front, so client addresses are real
 # WGDASH_UPDATE_CHECK=0           # stop the dashboard from asking GitHub for new releases
 ENV
-elif [[ -n "$BIND$HTTPS" ]]; then
-  echo "note: $ENV_FILE already exists; --bind/--https ignored (edit WGDASH_BIND / WGDASH_TLS there)"
+elif [[ -n "$BIND" ]]; then
+  echo "note: $ENV_FILE already exists; --bind ignored (edit WGDASH_BIND there)"
 fi
 BIND="$(sed -n 's/^WGDASH_BIND=//p' "$ENV_FILE" | tail -n 1)"
 BIND="${BIND:-127.0.0.1:8080}"
@@ -180,6 +178,10 @@ rm -f "$STATE_DIR/.init-notes"
 WG_PORT="$(echo "$FIRST_NET" | awk '{print $2}')"
 WG_PORT="${WG_PORT:-51820}"
 [[ -z "$ENDPOINT" ]] || "$PREFIX_BIN" set-endpoint "$ENDPOINT"
+# saved in the state; the service follows it when it starts below
+if [[ -n "$HTTPS" ]]; then
+  "$PREFIX_BIN" https "$HTTPS" >/dev/null || die "could not turn on HTTPS ($HTTPS); \"auto\" needs --endpoint with a hostname"
+fi
 GENERATED_PW=""
 if ! grep -q '"admin_hash": "scrypt' "$WGDASH_STATE" 2>/dev/null; then
   GENERATED_PW="$(head -c 32 /dev/urandom | base64 | tr -d '/+=\n' | cut -c 1-20)"

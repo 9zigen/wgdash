@@ -46,21 +46,29 @@ type Server struct {
 	mu        sync.Mutex
 	lastApply ApplyResult
 	fails     map[string][]time.Time
+	failsAll  []time.Time // sign-in attempts from internet addresses, all together
 
 	applyMu sync.Mutex    // serialises snapshot+apply, so the newest state is applied last
 	verify  chan struct{} // bounds concurrent password hashing (scrypt needs ~32 MB each)
 
 	// access control (security.go)
-	TrustedProxies []netip.Prefix // reverse proxies whose X-Forwarded-For is believed
-	TLSMode        string         // "", "self" or "auto": built-in HTTPS on the non-loopback listeners
-	Port           int            // dashboard port, shown in the UI for VPN access
-	SignInLogPath  string         // where the sign-in history is kept ("" = memory only)
-	ConnLog        *connlog.Log   // WireGuard connection log (nil = not kept)
-	AfterApply     func()         // called after each apply (listeners follow the settings)
-	signins        []SignIn
-	challenges     map[string]challenge
-	pendingTOTP    string
-	pendingTOTPAt  time.Time
+	TrustedProxies []netip.Prefix  // reverse proxies whose X-Forwarded-For is believed
+	TLSEnv         string          // WGDASH_TLS: the built-in HTTPS until a choice is saved in the state
+	HTTPS          func() *TLSInfo // certificate in use and why there is none (nil = not known)
+	// SelfFingerprint is the fingerprint of the self-signed certificate being served ("" = none).
+	// When an apply replaces it, the page that asked is told: its browser trusts the old one only.
+	SelfFingerprint func() string
+	Port            int          // dashboard port, shown in the UI for VPN access
+	SignInLogPath   string       // where the sign-in history is kept ("" = memory only)
+	ConnLog         *connlog.Log // WireGuard connection log (nil = not kept)
+	BindAll         bool         // WGDASH_BIND is a wildcard address: its listener covers the VPN addresses too
+	// AfterApply is called after each apply: the listeners follow the settings. What it returns
+	// is reported with the apply errors, because a listener that did not start is a way in lost.
+	AfterApply    func() error
+	signins       []SignIn
+	challenges    map[string]challenge
+	pendingTOTP   string
+	pendingTOTPAt time.Time
 }
 
 type ApplyResult struct {
@@ -74,21 +82,33 @@ func New(st *store.Store, sys *system.System, static fs.FS, secure bool) *Server
 		verify: make(chan struct{}, 2), challenges: map[string]challenge{}}
 }
 
+// tlsMode is the built-in HTTPS in effect: "" (off), "self" or "auto".
+func (s *Server) tlsMode() string { return s.Store.Snapshot().TLSMode(s.TLSEnv) }
+
 // ApplyNow pushes the current state to the host.
 func (s *Server) ApplyNow() []string {
+	errs, _ := s.apply()
+	return errs
+}
+
+// apply is ApplyNow that also says, apart from the other errors, whether the dashboard's own
+// listeners could follow the settings.
+func (s *Server) apply() (errs []string, listenErr error) {
 	s.applyMu.Lock()
 	defer s.applyMu.Unlock()
-	errs := s.Sys.Apply(s.Store.Snapshot())
+	errs = s.Sys.Apply(s.Store.Snapshot())
+	if s.AfterApply != nil {
+		if listenErr = s.AfterApply(); listenErr != nil {
+			errs = append(errs, listenErr.Error())
+		}
+	}
 	s.mu.Lock()
 	s.lastApply = ApplyResult{Errors: errs, At: time.Now().Unix()}
 	s.mu.Unlock()
 	for _, e := range errs {
 		log.Printf("apply: %s", e)
 	}
-	if s.AfterApply != nil {
-		s.AfterApply()
-	}
-	return errs
+	return errs, listenErr
 }
 
 // ------------------------------------------------------------------ http plumbing
@@ -122,10 +142,24 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
+func (s *Server) selfFingerprint() string {
+	if s.SelfFingerprint == nil {
+		return ""
+	}
+	return s.SelfFingerprint()
+}
+
 // result applies the new state and reports the outcome of a mutation.
 func (s *Server) result(w http.ResponseWriter, extra map[string]any) {
+	certWas := s.selfFingerprint()
 	errs := s.ApplyNow()
 	out := map[string]any{"ok": len(errs) == 0, "apply_errors": errs}
+	// A new network or endpoint has to be named in the self-signed certificate, so it is made
+	// anew, and the browser that sent this request only trusts the old one. Its page says so
+	// instead of failing on its next request.
+	if now := s.selfFingerprint(); certWas != "" && now != "" && now != certWas {
+		out["cert_replaced"] = now
+	}
 	for k, v := range extra {
 		out[k] = v
 	}
@@ -563,9 +597,8 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 		}
-		if in.DashboardAccess != nil && *in.DashboardAccess == store.AccessPublic && s.TLSMode == "" {
-			writeJSON(w, 400, map[string]string{"detail": "Public access needs built-in HTTPS. Set WGDASH_TLS=auto " +
-				"(or self) in /etc/default/wgdash and restart wgdash first."})
+		if in.DashboardAccess != nil && *in.DashboardAccess == store.AccessPublic && s.tlsMode() == "" {
+			writeJSON(w, 400, map[string]string{"detail": "Internet access needs HTTPS. Turn HTTPS on first, under Security."})
 			return
 		}
 		if err := s.Store.UpdateSettings(in); err != nil {
@@ -573,6 +606,85 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 		s.result(w, nil)
+	}))
+	// built-in HTTPS: off, a self-signed certificate or Let's Encrypt. The listeners follow without
+	// a restart, so the answer says where to open the dashboard again when this address changes.
+	mux.HandleFunc("PUT /api/https", s.auth(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Mode     string `json:"mode"`
+			Password string `json:"password"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		was, saved := s.tlsMode(), s.Store.Snapshot().Settings.TLS
+		// Taking encryption away from an address lets whoever borrowed this session read the
+		// password off the wire the next time it is typed there, so it asks for the password, like
+		// turning 2FA off does. Let's Encrypt in place of self-signed counts: the VPN addresses go
+		// back to plain HTTP.
+		downgrade := in.Mode == store.TLSOff || (was == store.TLSSelf && in.Mode == store.TLSAuto)
+		if was != "" && downgrade && !s.reauth(w, r, in.Password) {
+			return
+		}
+		before := s.servesTLS(r, was)
+		if err := s.Store.SetTLS(in.Mode, s.TLSEnv); err != nil {
+			writeErr(w, err)
+			return
+		}
+		now := s.tlsMode()
+		after := s.servesTLS(r, now)
+		// Applied before anything else follows from the change. If the listeners cannot follow, the
+		// choice goes back to what it was: nobody is signed out and nothing claims to be encrypted.
+		errs, listenErr := s.apply()
+		if listenErr != nil {
+			if err := s.Store.RevertTLS(saved); err == nil {
+				s.apply()
+			}
+			writeJSON(w, 500, map[string]string{"detail": "HTTPS stays as it was. " + listenErr.Error()})
+			return
+		}
+		extra := map[string]any{"ok": len(errs) == 0, "apply_errors": errs}
+		if after != before {
+			scheme := "http"
+			if after {
+				scheme = "https"
+			}
+			extra["reopen"] = scheme + "://" + r.Host
+		}
+		// Sessions from before HTTPS travelled unencrypted and their cookies are still sent over
+		// plain HTTP, so they end here. Only a page whose address stays on HTTP (localhost) keeps
+		// its session; every other one signs in again over HTTPS and gets a cookie that is never
+		// sent in the clear.
+		if was == "" && now != "" {
+			if err := s.Store.RotateSecret(); err != nil {
+				writeErr(w, err)
+				return
+			}
+			if !after {
+				s.setSession(w, r)
+			}
+			extra["signed_out"] = after
+		}
+		var info *TLSInfo
+		if s.HTTPS != nil {
+			info = s.HTTPS()
+			extra["https"] = info
+		}
+		// The fingerprint to check at the new address, unless a certificate browsers trust answers
+		// there: Let's Encrypt covers only the endpoint name, and only once it has been issued.
+		// Every other address, and that one until then, gets the self-signed certificate.
+		if after {
+			host := r.Host
+			if h, _, err := net.SplitHostPort(r.Host); err == nil {
+				host = h
+			}
+			trusted := now == store.TLSAuto && info != nil && info.Cert != nil &&
+				strings.EqualFold(host, s.Store.Snapshot().Settings.Endpoint)
+			if fp := s.selfFingerprint(); fp != "" && !trusted {
+				extra["fingerprint"] = fp
+			}
+		}
+		writeJSON(w, 200, extra)
 	}))
 	// host protection: firewall, SSH guard, kernel hardening and the audit
 	mux.HandleFunc("GET /api/host", s.auth(func(w http.ResponseWriter, r *http.Request) {
@@ -689,8 +801,10 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) securityHeaders(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.TLS != nil && s.TLSMode == "auto" {
-			w.Header().Set("Strict-Transport-Security", "max-age=15552000")
+		if r.TLS != nil && s.tlsMode() == store.TLSAuto {
+			// A day, not months: HTTPS can be switched off here with one click, and a browser that
+			// remembers this then refuses plain HTTP on every port of this name until it expires.
+			w.Header().Set("Strict-Transport-Security", "max-age=86400")
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
