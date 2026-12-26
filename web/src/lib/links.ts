@@ -42,6 +42,14 @@ export function describeLink(l: Links, a: Net, b: Net): { title: string; descrip
 
 type Device = Pick<Peer, "name" | "network_id" | "enabled" | "effective_routing" | "routed_subnets" | "site_nat">
 
+/** Two networks, whichever comes first. */
+export const pairKey = (a: string, b: string) => [a, b].sort().join("|")
+
+/** Whether the config of this device names the other networks, so that it needs a new one for a new link. */
+export const learnsRoutes = (p: Pick<Device, "effective_routing" | "routed_subnets" | "site_nat">) =>
+  // a gateway that masquerades lists the networks it translates in its config, even in full tunnel
+  p.effective_routing === "split" || (p.effective_routing === "full" && p.site_nat && p.routed_subnets.length > 0)
+
 /**
  * What is left to do on devices that don't know the way to a new network yet. A message that goes
  * away by itself keeps the list short; one that stays names every device.
@@ -51,11 +59,7 @@ function reimportHint(peers: Device[], network: string, everyName = false): stri
     const names = of.map((p) => p.name)
     return names.length > 3 && !everyName ? [...names.slice(0, 2), `${names.length - 2} more`] : names
   }
-  // a gateway that masquerades lists the networks it translates in its config, even in full tunnel
-  const gateway = (p: Device) => p.site_nat && p.routed_subnets.length > 0
-  const split = shortList(
-    peers.filter((p) => p.effective_routing === "split" || (p.effective_routing === "full" && gateway(p))),
-  )
+  const split = shortList(peers.filter(learnsRoutes))
   const custom = shortList(peers.filter((p) => p.effective_routing === "custom"))
   const hints = []
   if (split.length) hints.push(`Re-import the config on ${listText(split)}.`)
