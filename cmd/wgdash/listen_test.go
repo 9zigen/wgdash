@@ -429,3 +429,20 @@ func TestCertificateFailureStillClosesListeners(t *testing.T) {
 		t.Fatal("a fingerprint without a certificate")
 	}
 }
+
+// The endpoint is renamed while a Let's Encrypt request runs: the request that ends is about a
+// name nobody waits for, and the name wanted now is asked for next.
+func TestObtainFollowsRename(t *testing.T) {
+	l, st := testListeners(t, "127.0.0.1:8080", tlsAuto)
+	// neither name is the endpoint, so the certificate client refuses both without asking anyone
+	if err := st.UpdateSettings(store.SettingsInput{Endpoint: new("vpn.example.com")}); err != nil {
+		t.Fatal(err)
+	}
+	l.acmeHost, l.acmeBusy = "new.invalid", true // what reconcile leaves after the rename
+	l.obtain("old.invalid")
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.acmeBusy || !strings.Contains(l.acmeErr, "new.invalid") {
+		t.Fatalf("after a rename: busy=%v, error %q", l.acmeBusy, l.acmeErr)
+	}
+}

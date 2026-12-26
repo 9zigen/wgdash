@@ -9,6 +9,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -469,12 +470,10 @@ func TestHTTPSEndpoint(t *testing.T) {
 	}
 	srv.Sys.DashPublicBind, srv.BindAll = false, false
 	c.do("POST", "/api/login", `{"password":"correct horse"}`, false)
+	// a page on plain HTTP is not told about a certificate it never saw
 	srv.AfterApply = func() error { fp = "CC:DD"; return nil }
-	if _, m, raw := c.do("PUT", "/api/settings", `{"default_dns":"1.1.1.1"}`, true); m["cert_replaced"] != "CC:DD" {
-		t.Fatalf("certificate replaced without telling the page: %s", raw)
-	}
-	if _, m, _ := c.do("PUT", "/api/settings", `{"default_dns":"9.9.9.9"}`, true); m["cert_replaced"] != nil {
-		t.Fatal("certificate reported as replaced when it was not")
+	if _, m, raw := c.do("PUT", "/api/settings", `{"default_dns":"1.1.1.1"}`, true); m["cert_replaced"] != nil {
+		t.Fatalf("certificate change reported to a page on plain HTTP: %s", raw)
 	}
 	srv.AfterApply, srv.SelfFingerprint = nil, nil
 	if code, _, _ := c.do("PUT", "/api/https", `{"mode":"sometimes"}`, true); code != 400 {
@@ -512,6 +511,65 @@ func TestHTTPSEndpoint(t *testing.T) {
 	}
 }
 
+// A page that is itself served over HTTPS: what it is told when the certificate behind it
+// changes, and when its address goes back to plain HTTP.
+func TestHTTPSPageOverTLS(t *testing.T) {
+	srv, st, _ := newTestServer(t)
+	srv.Sys.DashPublicBind, srv.BindAll = true, true // WGDASH_BIND=0.0.0.0:8080
+	ts := httptest.NewTLSServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	// the dashboard opened by the endpoint name
+	_, port, _ := net.SplitHostPort(ts.Listener.Addr().String())
+	jar, _ := cookiejar.New(nil)
+	tr := ts.Client().Transport.(*http.Transport).Clone()
+	tr.TLSClientConfig.InsecureSkipVerify = true
+	tr.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, ts.Listener.Addr().String())
+	}
+	c := &client{t: t, c: &http.Client{Jar: jar, Transport: tr}, url: "https://vpn.example.com:" + port}
+	page, _ := url.Parse(c.url)
+	if err := st.UpdateSettings(store.SettingsInput{Endpoint: new("vpn.example.com")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetTLS(store.TLSSelf, ""); err != nil {
+		t.Fatal(err)
+	}
+	c.do("POST", "/api/login", `{"password":"correct horse"}`, false)
+
+	// the self-signed certificate answers here: its replacement is this page's business
+	fp, next := "AA:BB", "CC:DD"
+	srv.SelfFingerprint = func() string { return fp }
+	srv.AfterApply = func() error { fp = next; return nil }
+	if _, m, raw := c.do("PUT", "/api/settings", `{"default_dns":"1.1.1.1"}`, true); m["cert_replaced"] != "CC:DD" {
+		t.Fatalf("certificate replaced without telling the page: %s", raw)
+	}
+	if _, m, _ := c.do("PUT", "/api/settings", `{"default_dns":"9.9.9.9"}`, true); m["cert_replaced"] != nil {
+		t.Fatal("certificate reported as replaced when it was not")
+	}
+	// with a Let's Encrypt certificate for this name, the self-signed one is not what the page sees
+	if code, _, raw := c.do("PUT", "/api/https", `{"mode":"auto","password":"correct horse"}`, true); code != 200 {
+		t.Fatalf("Let's Encrypt: %d %s", code, raw)
+	}
+	srv.HTTPS = func() *TLSInfo { return &TLSInfo{Mode: store.TLSAuto, Cert: &CertInfo{Issuer: "Let's Encrypt"}} }
+	next = "EE:FF"
+	if _, m, raw := c.do("PUT", "/api/settings", `{"default_dns":"1.1.1.1"}`, true); m["cert_replaced"] != nil {
+		t.Fatalf("a page on the Let's Encrypt name was told its certificate changed: %s", raw)
+	}
+	srv.HTTPS = nil
+
+	// HTTPS off: the Secure session cookie would block a sign-in over plain HTTP, so it goes
+	if len(jar.Cookies(page)) == 0 {
+		t.Fatal("no session cookie before the switch")
+	}
+	code, m, raw := c.do("PUT", "/api/https", `{"mode":"off","password":"correct horse"}`, true)
+	if code != 200 || m["signed_out"] != true || m["reopen"] != "http://vpn.example.com:"+port {
+		t.Fatalf("HTTPS off from an HTTPS page: %d %s", code, raw)
+	}
+	if left := jar.Cookies(page); len(left) != 0 {
+		t.Fatalf("the Secure session cookie was left in the browser: %v", left)
+	}
+}
+
 func TestSignInLimits(t *testing.T) {
 	srv, _, _ := newTestServer(t)
 	// one IPv6 customer cannot use a new address for every guess
@@ -543,6 +601,24 @@ func TestSignInLimits(t *testing.T) {
 	}
 	if !srv.attempt("127.0.0.1") || !srv.attempt("10.8.0.2") {
 		t.Fatal("the flood from the internet locked out the SSH tunnel or a VPN peer")
+	}
+	// the flood does not keep the admin out: not with a passkey or a password asked of a signed-in
+	// admin, and not from an address they signed in from before
+	if srv.attempt("192.0.2.1") {
+		t.Fatal("an unknown address got past the shared limit")
+	}
+	if !srv.attemptOwn("192.0.2.2") {
+		t.Fatal("the flood stopped a passkey sign-in")
+	}
+	srv.clearAttempts("192.0.2.3") // a sign-in succeeded from here
+	if !srv.attempt("192.0.2.3") {
+		t.Fatal("the flood locked out an address the admin signed in from before")
+	}
+	for range maxAttempts {
+		srv.attempt("192.0.2.3")
+	}
+	if srv.attempt("192.0.2.3") {
+		t.Fatal("a known address has no limit of its own")
 	}
 
 	// a flood of passkey challenges does not refuse the next one

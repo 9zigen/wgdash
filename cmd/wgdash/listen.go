@@ -276,9 +276,14 @@ func (l *listeners) reconcile() error {
 	}
 	// ask for the certificate now, so a problem shows in the dashboard and not in a browser error
 	if host := strings.ToLower(st.Settings.Endpoint); want[":443"] == tlsAuto && l.running[":443+"+tlsAuto] != nil {
-		if host != l.acmeHost && !l.acmeBusy && !l.sys.DryRun {
-			l.acmeHost, l.acmeBusy, l.acmeErr = host, true, ""
-			go l.obtain(host)
+		if host != l.acmeHost && !l.sys.DryRun {
+			// the name to get a certificate for; a request still running for another name asks for
+			// this one when it ends
+			l.acmeHost, l.acmeErr = host, ""
+			if !l.acmeBusy {
+				l.acmeBusy = true
+				go l.obtain(host)
+			}
 		}
 	} else {
 		l.acmeHost, l.acmeErr = "", ""
@@ -369,6 +374,16 @@ func (l *listeners) obtain(host string) {
 		log.Printf("Let's Encrypt certificate for %s is ready", host)
 	}
 	l.mu.Lock()
+	// the endpoint was renamed, or port 443 closed, while this ran: the result is about a name
+	// nobody waits for any more, and the name wanted now is asked for next
+	if next := l.acmeHost; next != host {
+		l.acmeBusy, l.acmeErr = next != "", ""
+		l.mu.Unlock()
+		if next != "" {
+			l.obtain(next)
+		}
+		return
+	}
 	l.acmeBusy, l.acmeErr = false, msg
 	l.mu.Unlock()
 	if err != nil {

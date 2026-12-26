@@ -100,9 +100,11 @@ export function MovedPage({ moved }: { moved: Moved }) {
               : secure
                 ? "This address answers over HTTPS from now on."
                 : "This address answers over plain HTTP from now on."}{" "}
-            {moved.signedOut
-              ? "Open it again and sign in: sessions from before HTTPS have ended."
-              : "Open it again to carry on."}
+            {!moved.signedOut
+              ? "Open it again to carry on."
+              : secure
+                ? "Open it again and sign in: sessions from before HTTPS have ended."
+                : "Open it again and sign in there."}
           </CardDescription>
         </CardHeader>
         {moved.fingerprint && (

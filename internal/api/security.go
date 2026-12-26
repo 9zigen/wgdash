@@ -23,6 +23,7 @@ const (
 	// attacker with many addresses cannot guess faster than one with a single address could in
 	// ten places. Loopback (the SSH tunnel) and private addresses (VPN peers) are not counted.
 	maxAttemptsAll = 100
+	maxKnown       = 64 // addresses with a successful sign-in that are remembered
 	attemptWindow  = 5 * time.Minute
 	challengeTTL   = 5 * time.Minute
 	maxChallenges  = 500
@@ -131,10 +132,19 @@ func rateKey(ip string) (key string, internet bool) {
 	return a.String(), internet
 }
 
-// attempt records a sign-in attempt for ip and reports whether it may proceed.
+// attempt records a password sign-in attempt for ip and reports whether it may proceed. Besides
+// the limit per address it is held to the one all internet addresses share.
 func (s *Server) attempt(ip string) bool {
 	ip, internet := rateKey(ip)
 	return s.attemptKey(ip, internet)
+}
+
+// attemptOwn is attempt without the shared limit, for what a flood of guesses from elsewhere must
+// not stop: a passkey, which cannot be guessed, and the password asked of an admin who is signed
+// in already.
+func (s *Server) attemptOwn(ip string) bool {
+	ip, _ = rateKey(ip)
+	return s.attemptKey(ip, false)
 }
 
 func (s *Server) attemptKey(ip string, internet bool) bool {
@@ -164,7 +174,9 @@ func (s *Server) attemptKey(ip string, internet bool) bool {
 			}
 		}
 		s.failsAll = all
-		if len(all) >= maxAttemptsAll {
+		// An address the admin signed in from before is let through: otherwise a handful of
+		// addresses could keep the shared limit full, and the admin out, for as long as they like.
+		if _, known := s.known[ip]; len(all) >= maxAttemptsAll && !known {
 			return false
 		}
 		s.failsAll = append(s.failsAll, now)
@@ -174,10 +186,30 @@ func (s *Server) attemptKey(ip string, internet bool) bool {
 	return true
 }
 
+// remember notes that a sign-in from key (see rateKey) succeeded. The caller holds s.mu.
+func (s *Server) remember(key string, at time.Time) {
+	if s.known == nil {
+		s.known = map[string]time.Time{}
+	}
+	if _, ok := s.known[key]; !ok && len(s.known) >= maxKnown {
+		oldest := ""
+		for k, t := range s.known {
+			if oldest == "" || t.Before(s.known[oldest]) {
+				oldest = k
+			}
+		}
+		delete(s.known, oldest)
+	}
+	s.known[key] = at
+}
+
+// clearAttempts is called after a successful sign-in from ip: its count starts over, and the
+// address is remembered as one of the admin's.
 func (s *Server) clearAttempts(ip string) {
 	ip, _ = rateKey(ip)
 	s.mu.Lock()
 	delete(s.fails, ip)
+	s.remember(ip, time.Now())
 	s.mu.Unlock()
 }
 
@@ -211,6 +243,13 @@ func (s *Server) LoadSignIns() {
 	}
 	s.mu.Lock()
 	_ = json.Unmarshal(b, &s.signins)
+	// the addresses the admin signed in from stay known over a restart
+	for _, e := range s.signins {
+		if e.OK {
+			key, _ := rateKey(e.IP)
+			s.remember(key, time.Unix(e.At, 0))
+		}
+	}
 	s.mu.Unlock()
 }
 
@@ -423,7 +462,7 @@ func (s *Server) passkeyLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := s.clientIP(r)
-	if !s.attempt(ip) {
+	if !s.attemptOwn(ip) {
 		deny(w, 429, "Too many attempts. Try again in a few minutes.", nil)
 		return
 	}
@@ -575,7 +614,7 @@ func (s *Server) securityView(r *http.Request) SecurityView {
 // borrowed an open session keep access (adding a passkey, turning two-factor off, ...).
 func (s *Server) reauth(w http.ResponseWriter, r *http.Request, password string) bool {
 	ip := s.clientIP(r)
-	if !s.attempt(ip) {
+	if !s.attemptOwn(ip) {
 		deny(w, 429, "Too many attempts. Try again in a few minutes.", nil)
 		return false
 	}

@@ -16,7 +16,7 @@ Security:
 
 - Turning HTTPS on signs everyone out, so no session from the unencrypted time stays valid. Turning it off asks for the password.
 - **Port 443 stays on the VPS when its public IPv4 is forwarded to a peer.** Before, turning on Internet access could send the dashboard's port to that peer until the next change.
-- Sign-in attempts are now limited per /64 for IPv6 and across all internet addresses together, and a flood of passkey requests can no longer block passkey sign-in.
+- Sign-in attempts are now limited per /64 for IPv6 and across all internet addresses together, and a flood of passkey requests can no longer block passkey sign-in. The shared limit leaves out passkeys and addresses you signed in from before, so guesses from elsewhere cannot keep you out.
 - A change of HTTPS or access that cannot be completed leaves the dashboard on the addresses it had and the HTTPS choice as it was, instead of leaving no way in.
 - With `WGDASH_BIND` on all addresses and access set to VPN peers, the service could fail to start, depending on which address was bound first.
 - The "always use HTTPS" instruction to browsers now lasts a day instead of six months, because HTTPS can be switched off with one click.

@@ -185,7 +185,7 @@ If you put your own HTTPS reverse proxy (Caddy, nginx) in front of `127.0.0.1:80
   - A passkey works only on the hostname it was created on.
 - **Allowed networks.** Only the networks on this list, for example your VPN subnets, can reach the dashboard at all. Everything else is refused before the sign-in page. Loopback always gets through, so the SSH tunnel stays a way in, and a list that excludes your own address is rejected.
 - A **sign-in activity** log and a **Sign out everywhere else** button.
-- Sign-in attempts are limited to 10 in five minutes per address (per /64 for IPv6), and to 100 from all internet addresses together. The SSH tunnel and VPN peers are not part of the shared limit, so a flood from the internet cannot keep you out through them.
+- Sign-in attempts are limited to 10 in five minutes per address (per /64 for IPv6), and to 100 from all internet addresses together. The shared limit does not apply to the SSH tunnel and VPN peers, to passkeys, or to an address you signed in from before, so a flood of guesses from the internet cannot keep you out.
 - Adding or removing a passkey, turning two-factor off and turning password sign-in off all ask for the password again.
 
 ### Built-in HTTPS
@@ -208,7 +208,7 @@ sudo wgdash https          # what is on, where the dashboard answers, and the ce
 - With Let's Encrypt, the VPN addresses stay on plain HTTP: a public certificate cannot name a private address.
 - An address that serves HTTPS answers plain HTTP on the same port with a redirect, so old bookmarks keep working.
 - When you switch from the dashboard and your own address changes between HTTP and HTTPS, the page shows the new address and the fingerprint, and opens the new address in another tab so both stay in view. Paste the fingerprint from the browser's warning and it says whether it is the same certificate.
-- Turning HTTPS on signs everyone out, because sessions from before travelled unencrypted. A page on localhost stays signed in. Turning it off asks for the password, and so does switching from self-signed to Let's Encrypt, which takes HTTPS away from the VPN addresses.
+- Turning HTTPS on signs everyone out, because sessions from before travelled unencrypted. A page on localhost stays signed in. Turning it off asks for the password, and so does switching from self-signed to Let's Encrypt, which takes HTTPS away from the VPN addresses. A page whose address goes back to plain HTTP signs in again there.
 - With Let's Encrypt, browsers are told to insist on HTTPS for this hostname for a day. After you turn HTTPS off, a browser that used it refuses plain HTTP on that name, on any port, until the day is over; the IP address and the SSH tunnel keep working.
 - If a change cannot be completed, for example because the certificate cannot be written, the dashboard stays on the addresses it had, the HTTPS choice goes back to what it was, and nobody is signed out.
 - When a new network or endpoint makes wgdash replace the self-signed certificate, the page that made the change shows the new fingerprint before you reopen it.

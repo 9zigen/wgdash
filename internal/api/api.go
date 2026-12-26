@@ -46,7 +46,8 @@ type Server struct {
 	mu        sync.Mutex
 	lastApply ApplyResult
 	fails     map[string][]time.Time
-	failsAll  []time.Time // sign-in attempts from internet addresses, all together
+	failsAll  []time.Time          // sign-in attempts from internet addresses, all together
+	known     map[string]time.Time // addresses a sign-in succeeded from, exempt from the shared limit
 
 	applyMu sync.Mutex    // serialises snapshot+apply, so the newest state is applied last
 	verify  chan struct{} // bounds concurrent password hashing (scrypt needs ~32 MB each)
@@ -142,6 +143,25 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
+// trustedCert reports whether the address this request names is answered with a certificate
+// browsers trust. Let's Encrypt covers only the endpoint name, and only once it has been issued;
+// every other address, and that one until then, gets the self-signed certificate.
+func (s *Server) trustedCert(r *http.Request) bool {
+	st := s.Store.Snapshot()
+	if st.TLSMode(s.TLSEnv) != store.TLSAuto || s.HTTPS == nil {
+		return false
+	}
+	host := r.Host
+	if h, _, err := net.SplitHostPort(r.Host); err == nil {
+		host = h
+	}
+	if !strings.EqualFold(host, st.Settings.Endpoint) {
+		return false
+	}
+	info := s.HTTPS()
+	return info != nil && info.Cert != nil
+}
+
 func (s *Server) selfFingerprint() string {
 	if s.SelfFingerprint == nil {
 		return ""
@@ -150,14 +170,15 @@ func (s *Server) selfFingerprint() string {
 }
 
 // result applies the new state and reports the outcome of a mutation.
-func (s *Server) result(w http.ResponseWriter, extra map[string]any) {
+func (s *Server) result(w http.ResponseWriter, r *http.Request, extra map[string]any) {
 	certWas := s.selfFingerprint()
 	errs := s.ApplyNow()
 	out := map[string]any{"ok": len(errs) == 0, "apply_errors": errs}
 	// A new network or endpoint has to be named in the self-signed certificate, so it is made
 	// anew, and the browser that sent this request only trusts the old one. Its page says so
 	// instead of failing on its next request.
-	if now := s.selfFingerprint(); certWas != "" && now != "" && now != certWas {
+	// Only where that certificate answers: a page on the Let's Encrypt name never saw it.
+	if now := s.selfFingerprint(); certWas != "" && now != "" && now != certWas && r.TLS != nil && !s.trustedCert(r) {
 		out["cert_replaced"] = now
 	}
 	for k, v := range extra {
@@ -429,7 +450,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/plan", s.auth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, s.Sys.BuildPlan(s.Store.Snapshot()))
 	}))
-	mux.HandleFunc("POST /api/apply", s.auth(func(w http.ResponseWriter, r *http.Request) { s.result(w, nil) }))
+	mux.HandleFunc("POST /api/apply", s.auth(func(w http.ResponseWriter, r *http.Request) { s.result(w, r, nil) }))
 
 	// networks
 	mux.HandleFunc("POST /api/networks", s.auth(func(w http.ResponseWriter, r *http.Request) {
@@ -442,7 +463,7 @@ func (s *Server) Handler() http.Handler {
 			writeErr(w, err)
 			return
 		}
-		s.result(w, map[string]any{"id": id})
+		s.result(w, r, map[string]any{"id": id})
 	}))
 	mux.HandleFunc("PUT /api/networks/{id}", s.auth(func(w http.ResponseWriter, r *http.Request) {
 		var in store.NetworkInput
@@ -453,14 +474,14 @@ func (s *Server) Handler() http.Handler {
 			writeErr(w, err)
 			return
 		}
-		s.result(w, nil)
+		s.result(w, r, nil)
 	}))
 	mux.HandleFunc("DELETE /api/networks/{id}", s.auth(func(w http.ResponseWriter, r *http.Request) {
 		if err := s.Store.DeleteNetwork(r.PathValue("id")); err != nil {
 			writeErr(w, err)
 			return
 		}
-		s.result(w, nil)
+		s.result(w, r, nil)
 	}))
 	mux.HandleFunc("PUT /api/links", s.auth(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
@@ -474,7 +495,7 @@ func (s *Server) Handler() http.Handler {
 			writeErr(w, err)
 			return
 		}
-		s.result(w, nil)
+		s.result(w, r, nil)
 	}))
 
 	// peers
@@ -488,7 +509,7 @@ func (s *Server) Handler() http.Handler {
 			writeErr(w, err)
 			return
 		}
-		s.result(w, map[string]any{"id": id})
+		s.result(w, r, map[string]any{"id": id})
 	}))
 	mux.HandleFunc("PATCH /api/peers/{id}", s.auth(func(w http.ResponseWriter, r *http.Request) {
 		var in store.PeerInput
@@ -500,21 +521,21 @@ func (s *Server) Handler() http.Handler {
 			writeErr(w, err)
 			return
 		}
-		s.result(w, nil)
+		s.result(w, r, nil)
 	}))
 	mux.HandleFunc("POST /api/peers/{id}/rotate", s.auth(func(w http.ResponseWriter, r *http.Request) {
 		if err := s.Store.RotatePeerKeys(r.PathValue("id")); err != nil {
 			writeErr(w, err)
 			return
 		}
-		s.result(w, nil)
+		s.result(w, r, nil)
 	}))
 	mux.HandleFunc("DELETE /api/peers/{id}", s.auth(func(w http.ResponseWriter, r *http.Request) {
 		if err := s.Store.DeletePeer(r.PathValue("id")); err != nil {
 			writeErr(w, err)
 			return
 		}
-		s.result(w, nil)
+		s.result(w, r, nil)
 	}))
 	mux.HandleFunc("GET /api/peers/{id}/config", s.auth(func(w http.ResponseWriter, r *http.Request) {
 		st := s.Store.Snapshot()
@@ -605,7 +626,7 @@ func (s *Server) Handler() http.Handler {
 			writeErr(w, err)
 			return
 		}
-		s.result(w, nil)
+		s.result(w, r, nil)
 	}))
 	// built-in HTTPS: off, a self-signed certificate or Let's Encrypt. The listeners follow without
 	// a restart, so the answer says where to open the dashboard again when this address changes.
@@ -665,22 +686,22 @@ func (s *Server) Handler() http.Handler {
 			}
 			extra["signed_out"] = after
 		}
-		var info *TLSInfo
+		// An address that goes back to plain HTTP: the session cookie was set over HTTPS and is
+		// marked Secure, so the browser neither sends it there nor lets a sign-in over HTTP put
+		// another in its place. It is removed now, while this answer still travels over HTTPS.
+		if before && !after && r.TLS != nil {
+			http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true,
+				SameSite: http.SameSiteStrictMode, Secure: true})
+			extra["signed_out"] = true
+		}
 		if s.HTTPS != nil {
-			info = s.HTTPS()
-			extra["https"] = info
+			extra["https"] = s.HTTPS()
 		}
 		// The fingerprint to check at the new address, unless a certificate browsers trust answers
 		// there: Let's Encrypt covers only the endpoint name, and only once it has been issued.
 		// Every other address, and that one until then, gets the self-signed certificate.
 		if after {
-			host := r.Host
-			if h, _, err := net.SplitHostPort(r.Host); err == nil {
-				host = h
-			}
-			trusted := now == store.TLSAuto && info != nil && info.Cert != nil &&
-				strings.EqualFold(host, s.Store.Snapshot().Settings.Endpoint)
-			if fp := s.selfFingerprint(); fp != "" && !trusted {
+			if fp := s.selfFingerprint(); fp != "" && !s.trustedCert(r) {
 				extra["fingerprint"] = fp
 			}
 		}
@@ -779,7 +800,7 @@ func (s *Server) Handler() http.Handler {
 			writeErr(w, err)
 			return
 		}
-		s.result(w, nil)
+		s.result(w, r, nil)
 	}))
 
 	mux.HandleFunc("POST /api/update/check", s.auth(func(w http.ResponseWriter, r *http.Request) {
