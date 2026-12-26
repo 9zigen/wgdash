@@ -89,7 +89,10 @@ emergency, use `git commit --no-verify`. CI still runs the same checks.
 
 ### Commits and releases
 
-- Keep commits focused, with a message that says what changed for the user.
+- Keep commits focused. Write the message the way you would say it to a colleague: one short line,
+  about 50 characters, on what changed, for example `Add HTTPS setting` or `Fix sign-in after
+  HTTPS off`. Add a body only when the reason is not obvious, and keep it to a line or two. The
+  details belong in the changelog.
 - For anything a user would notice, add a bullet to the topmost unreleased section of
   [CHANGELOG.md](CHANGELOG.md). Released sections are never edited.
 - CI builds a release when a `v*` tag is pushed. That version's CHANGELOG section becomes the
